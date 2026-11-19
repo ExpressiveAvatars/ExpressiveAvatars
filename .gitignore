@@ -153,6 +153,11 @@ activemq-data/
 .env
 .envrc
 .venv
+
+# Generated renders, uploaded reference clips, and model downloads
+outputs/
+.cache/
+.hf_cache/
 env/
 venv/
 ENV/

@@ -1,0 +1,65 @@
+1	Motivation, Context, and Target Users
+
+Expressive Avatars aims to create AI-generated avatars that naturally replicate human expressions, body language, and environmental interactions. As this market and the relevant technology continue to improve, there is an opportunity to move beyond traditional talking-head avatars toward interactive educational demonstrations that can scale content production across subjects and audiences.
+
+Existing products, such as HeyGen, can convincingly reproduce faces, voices, and basic movements. However, they primarily focus on facial expressions and hand gestures, with avatars typically remaining seated or standing in one place. This limits their ability to produce dynamic, engaging content.
+
+Expressive Avatars addresses this gap by emphasizing natural movements and interactions, such as leaning, writing on a blackboard, or demonstrating objects.
+
+Our primary opportunity is educators who want to communicate complex concepts through more than speech alone. Short-term success means validating the product with public users, particularly educators. Long-term success means integration into educational institutions and platforms. The main tradeoff is balancing realistic movements with generation costs and technical complexity.
+
+2	Target Users and Problems
+
+Our primary target users are educators, including those teaching technical subjects, who need more expressive ways to communicate complex ideas. Existing avatar products struggle to reproduce meaningful physical actions and environmental interactions. This limits educators' ability to demonstrate concepts visually. For example, a physics educator teaching momentum may want their avatar to write equations on a blackboard or demonstrate a Newton's cradle. Expressive Avatars would enable these interactions, making lessons more engaging and easier to understand.
+
+User Journey:
+Upload reference footage to create an avatar.
+Enter a prompt describing the desired video and actions.
+Review and refine the generated prompt.
+Generate the avatar video using an AI video model.
+Review and iterate on the result.
+
+3	Solution and Product Design
+
+MVP: Users provide reference footage and a text prompt. A tokenization and BERT-based pipeline identifies key "expressive actions" and generates a refined prompt for review before submitting it to a frontier video generation model.
+
+Three Prototype Directions:
+Background Interactability: Enable avatars to physically manipulate objects, such as using a wrench to demonstrate a technique.
+Dynamic Backgrounds: Enable seamless transitions between environments within one video.
+Language Translation: Support multiple languages with synchronized lip movements.
+
+Intended Final Product: We currently favor background interactability because it most directly addresses educators' need for visual demonstrations. It would build on the MVP's expressive action recognition to create more engaging educational content.
+4	Metrics and Success
+
+The following metrics should be tracked not only to evaluate success of the final product, but also to quantify the improvement between the MVP and final product.
+
+Adoption: The percentage of existing accounts that switch to the new avatars (the share of videos made with the newest model will also be included).
+Engagement: Average watch time and completion rate and videos created per user.
+Efficiency: Regenerations per finished video, time from script to approved video. 
+Retention: Net revenue retention, growth in the number of paid user seats in a current customer’s account, and 90-day churn rate.
+Reliability: Lip-sync error rate, share of renders flagged as glitchy, and accent/language clarity.
+User satisfaction: Net promoter score (NPS) and customer satisfaction score (CSAT) from creators. Trust/naturalness ratings (how similar are the avatars to humans) from viewers.
+Outcomes: Time to complete onboarding, knowledge-check scores, cost/time per training video.
+
+5	Go-to-Market Plan and Possible Risks
+
+Go-to-Market: Launch with educational creators (STEM YouTube/TikTok creators, tutors, or teaching assistants) through a free tier of short, watermarked clips, with paid tiers for longer HD clips and custom avatars. Marketing will lead with demos of physical action competitors cannot show.
+
+Risks and Possible Resolutions: 
+Misuse / Deepfakes → Consent verification for reference footage, visible AI disclosure and watermarking, and refusal of prompts depicting real people without consent. 
+Garbled text and incorrect physics → Overlay equations as graphics after generation. Implement a user feedback system.
+Cost and Latency → Short clips, prompt review before generation, and caching of repeated requests.
+Unsafe or Harmful Contents → Prompt filter for API call. 
+
+6	Technical Design
+
+Architecture: The system will accept reference footage and a text prompt. A BERT-based NLP pipeline will process the prompt to identify intended actions, objects, and interactions. These extracted details will be used to generate a structured, refined video prompt, which will be submitted to a frontier video generation API. The generated video will then be returned for user review.
+
+MVP: Python will be used to implement the NLP pipeline, including tokenization and BERT-based action identification. A video generation API, potentially Synthesia, will handle avatar generation. A lightweight web interface will allow users to submit footage, enter prompts, and review results.
+
+Prototype Technologies:
+Background Interactability: Explore video generation models capable of object manipulation and physical interactions, potentially supplemented by object detection models.
+Dynamic Backgrounds: Explore image and video generation APIs for scene creation and transitions while maintaining avatar consistency.
+Language Translation: Explore translation models and speech-generation APIs with multilingual lip-sync capabilities.
+
+Final Product: The selected prototype will be integrated into the MVP workflow, combining prompt processing, avatar generation, and the chosen interactive capabilities. The implementation will prioritize existing AI APIs and models to reduce development complexity and computational costs.
