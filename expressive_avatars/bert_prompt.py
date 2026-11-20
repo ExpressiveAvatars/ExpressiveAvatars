@@ -16,14 +16,13 @@ from expressive_avatars.catalog import (
     starts_as_direction,
 )
 from expressive_avatars.scripting import (
-    SYNTHESIA_LIMIT,
+    AVATAR_LIMIT,
     Match,
     PromptRejected,
     SentencePlan,
     dedupe_matches,
     ensure_allowed,
-    find_equations,
-    render_script,
+    lesson_steps,
     split_sentences,
 )
 from expressive_avatars.vectors import centroid, cosine, normalize, subtract
@@ -149,28 +148,20 @@ class ActionIdentifier:
             plans.append(
                 SentencePlan(
                     text=sentence,
-                    actions=actions,
-                    objects=objects,
-                    equations=find_equations(sentence),
+                    actions=[match for match in actions if match.label not in _UNUSED_ACTIONS],
+                    objects=[match for match in objects if match.label not in _UNUSED_OBJECTS],
+                    equations=[],
                     is_direction=starts_as_direction(sentence),
                 )
             )
 
-        script, notes = render_script(plans)
         actions = dedupe_matches([match for plan in plans for match in plan.actions])
         objects = dedupe_matches([match for plan in plans for match in plan.objects])
-        overlays: list[str] = []
-        for plan in plans:
-            for equation in plan.equations:
-                if equation not in overlays:
-                    overlays.append(equation)
-
-        physical = [match.label for match in actions if match.label in PHYSICAL_ACTIONS]
-        limitations = [SYNTHESIA_LIMIT]
-        if not physical:
-            limitations.append(
-                "No expressive physical action was detected. The script follows the prompt as narration."
-            )
+        steps, _clipped = lesson_steps(text)
+        script = " ".join(step["speech"] for step in steps)
+        limitations = [AVATAR_LIMIT]
+        if not any(match.label == "point" for match in actions):
+            limitations.append("No pointing was detected. The board still shows the lesson text.")
 
         return {
             "original_prompt": text,
@@ -179,9 +170,10 @@ class ActionIdentifier:
             "actions": [match.to_dict() for match in actions],
             "objects": [match.to_dict() for match in objects],
             "interactions": _interactions(plans),
-            "overlay_text": overlays,
+            "overlay_text": [step["board"] for step in steps],
+            "steps": steps,
             "script_text": script,
-            "direction_notes": notes,
+            "direction_notes": [step["motion"] for step in steps],
             "limitations": limitations,
         }
 
@@ -208,6 +200,11 @@ class ActionIdentifier:
                 matches.append(Match(label, round(score, 4), sentence, lexical))
         matches.sort(key=lambda item: item.score, reverse=True)
         return matches
+
+
+# The lesson points at blackboard text. These stay out of the review.
+_UNUSED_ACTIONS = {"write", "demonstrate", "walk"}
+_UNUSED_OBJECTS = {"equation"}
 
 
 def _flatten(catalog: dict[str, list[str]]) -> list[tuple[str, str]]:

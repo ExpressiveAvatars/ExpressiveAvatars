@@ -8,6 +8,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Public photo look. Avatar IV accepts a pointing gesture on photo avatars.
+SAMPLE_AVATAR_ID = "938fe631f5b04423b89d015f82f4b5af"
+SAMPLE_AVATAR_NAME = "Dante"
+SAMPLE_VOICE_ID = "6c5a16cb1ce6469a85b80798be89d95c"
+DEFAULT_ENGINE = "avatar_iv"
+DEFAULT_MAX_SECONDS = 10
+DEFAULT_BACKGROUND = "#f7f4ee"
+
 try:
     from dotenv import load_dotenv
 except ImportError:  # pragma: no cover - exercised only before dependencies are installed
@@ -16,13 +24,6 @@ except ImportError:  # pragma: no cover - exercised only before dependencies are
 
 
 load_dotenv(ROOT / ".env")
-
-
-def _bool(name: str, default: bool) -> bool:
-    raw = os.getenv(name)
-    if raw is None or raw.strip() == "":
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _float(name: str, default: float) -> float:
@@ -43,11 +44,13 @@ def _int(name: str, default: int) -> int:
 class Settings:
     api_key: str
     avatar_id: str
+    avatar_name: str
+    voice_id: str
+    engine: str
+    max_seconds: int
     background: str
-    test: bool
-    visibility: str
     aspect_ratio: str
-    voice: str
+    resolution: str
     poll_seconds: int
     timeout_seconds: int
     bert_model: str
@@ -62,16 +65,19 @@ class Settings:
         output = Path(os.getenv("OUTPUT_DIR", "outputs"))
         if not output.is_absolute():
             output = ROOT / output
+        avatar_id = os.getenv("HEYGEN_AVATAR_ID", SAMPLE_AVATAR_ID).strip() or SAMPLE_AVATAR_ID
         return cls(
-            api_key=os.getenv("SYNTHESIA_API_KEY", "").strip(),
-            avatar_id=os.getenv("SYNTHESIA_AVATAR_ID", "").strip(),
-            background=os.getenv("SYNTHESIA_BACKGROUND", "white_studio").strip() or "white_studio",
-            test=_bool("SYNTHESIA_TEST", True),
-            visibility=os.getenv("SYNTHESIA_VISIBILITY", "private").strip() or "private",
-            aspect_ratio=os.getenv("SYNTHESIA_ASPECT_RATIO", "16:9").strip() or "16:9",
-            voice=os.getenv("SYNTHESIA_VOICE", "").strip(),
-            poll_seconds=_int("SYNTHESIA_POLL_SECONDS", 10),
-            timeout_seconds=_int("SYNTHESIA_TIMEOUT_SECONDS", 900),
+            api_key=os.getenv("HEYGEN_API_KEY", "").strip(),
+            avatar_id=avatar_id,
+            avatar_name=SAMPLE_AVATAR_NAME if avatar_id == SAMPLE_AVATAR_ID else avatar_id,
+            voice_id=os.getenv("HEYGEN_VOICE_ID", SAMPLE_VOICE_ID).strip() or SAMPLE_VOICE_ID,
+            engine=os.getenv("HEYGEN_ENGINE", DEFAULT_ENGINE).strip() or DEFAULT_ENGINE,
+            max_seconds=_int("HEYGEN_MAX_SECONDS", DEFAULT_MAX_SECONDS),
+            background=os.getenv("HEYGEN_BACKGROUND", DEFAULT_BACKGROUND).strip() or DEFAULT_BACKGROUND,
+            aspect_ratio=os.getenv("HEYGEN_ASPECT_RATIO", "16:9").strip() or "16:9",
+            resolution=os.getenv("HEYGEN_RESOLUTION", "1080p").strip() or "1080p",
+            poll_seconds=_int("HEYGEN_POLL_SECONDS", 10),
+            timeout_seconds=_int("HEYGEN_TIMEOUT_SECONDS", 900),
             bert_model=os.getenv("BERT_MODEL", "bert-base-uncased").strip() or "bert-base-uncased",
             action_threshold=_float("BERT_ACTION_THRESHOLD", 0.42),
             object_threshold=_float("BERT_OBJECT_THRESHOLD", 0.42),

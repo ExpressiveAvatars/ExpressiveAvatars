@@ -1,4 +1,6 @@
 flask>=3.0.0
+mediapipe>=0.10.18
+pillow>=10.4.0
 python-dotenv>=1.0.1
 requests>=2.32.0
 torch>=2.2.0

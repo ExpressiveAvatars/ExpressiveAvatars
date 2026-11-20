@@ -37,7 +37,7 @@
       margin-top: 16px;
     }
     label { display: block; font-weight: 600; margin-bottom: 6px; }
-    textarea, input[type="text"], select {
+    textarea, select {
       width: 100%;
       font: inherit;
       color: inherit;
@@ -47,10 +47,8 @@
       padding: 10px 12px;
     }
     textarea { min-height: 120px; resize: vertical; }
-    button, .file input {
-      font: 15px/1.2 inherit;
-    }
     button {
+      font: 15px/1.2 inherit;
       background: var(--accent);
       color: var(--accent-ink);
       border: 0;
@@ -61,7 +59,6 @@
     button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
-    .check { display: flex; gap: 8px; align-items: center; font-weight: 500; }
     .meta { color: var(--muted); font-size: 0.92rem; }
     ul { margin: 8px 0 0; padding-left: 18px; }
     .note {
@@ -70,8 +67,6 @@
       padding: 10px 12px;
       color: var(--warn);
     }
-    .ok { color: var(--ok); }
-    .error { color: var(--accent); }
     video { width: 100%; margin-top: 12px; background: #111; border-radius: 8px; }
     code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
   </style>
@@ -79,25 +74,12 @@
 <body>
   <main>
     <h1>Expressive Avatars</h1>
-    <p class="lede">Upload reference footage, describe the lesson, review the spoken script, then render it with your Synthesia personal avatar.</p>
+    <p class="lede">Describe three steps on a blackboard. Each step is a short green-screen plate, and the line is drawn beside the fingertip.</p>
 
     <section>
-      <h2>1. Reference footage</h2>
-      <p class="meta">Synthesia trains the avatar in its app after a live consent recording. This step checks that the clip is a 1–5 minute mp4, mov, or webm. It does not upload the file to Synthesia.</p>
-      <form id="footage-form">
-        <label for="footage">Footage file</label>
-        <input id="footage" name="footage" type="file" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm">
-        <div class="row">
-          <button type="submit">Check footage</button>
-        </div>
-      </form>
-      <div id="footage-result"></div>
-    </section>
-
-    <section>
-      <h2>2. Lesson prompt</h2>
-      <label for="prompt">What should the avatar teach, and what should it do?</label>
-      <textarea id="prompt" placeholder="Walk to the blackboard and write F = ma. Then explain momentum."></textarea>
+      <h2>1. Lesson prompt</h2>
+      <label for="prompt">What should the avatar point to on the blackboard?</label>
+      <textarea id="prompt" placeholder="Point to step 1 on the blackboard: momentum is mass times velocity."></textarea>
       <div class="row">
         <button id="refine" type="button">Refine with BERT</button>
         <button id="sample" class="secondary" type="button">Use sample lesson</button>
@@ -106,33 +88,15 @@
     </section>
 
     <section id="review" hidden>
-      <h2>3. Review the script</h2>
+      <h2>2. Review the script</h2>
+      <p class="meta">Avatar IV photo avatar: <span id="avatar-name">Dante</span>. Each step is its own green-screen plate. The fingertip is found locally and that step's line is drawn beside it. The plates share about <span id="max-seconds">10</span> seconds of speech.</p>
       <div id="limitations"></div>
       <p class="meta">Actions and objects</p>
       <ul id="findings"></ul>
-      <p class="meta">Direction notes, kept out of the spoken script</p>
-      <ul id="notes"></ul>
-      <label for="script">Spoken script sent to Synthesia</label>
+      <p class="meta">Blackboard text</p>
+      <ul id="board"></ul>
+      <label for="script">Spoken script sent to HeyGen</label>
       <textarea id="script"></textarea>
-      <div class="row">
-        <label class="check" for="test-mode">
-          <input id="test-mode" type="checkbox">
-          Watermarked test render
-        </label>
-      </div>
-      <label for="background">Background</label>
-      <select id="background">
-        <option>white_studio</option>
-        <option>white_meeting_room</option>
-        <option>open_office</option>
-        <option>white_cafe</option>
-        <option>large_window</option>
-        <option>luxury_lobby</option>
-        <option>off_white</option>
-        <option>green_screen</option>
-      </select>
-      <label for="avatar">Personal avatar ID</label>
-      <input id="avatar" type="text" autocomplete="off" placeholder="Paste the ID from the Synthesia avatar menu">
       <div class="row">
         <button id="generate" type="button">Generate video</button>
       </div>
@@ -141,11 +105,11 @@
     </section>
   </main>
   <script>
-    const sample = "Walk to the blackboard and write the equation F = ma. Momentum is mass times velocity. Then demonstrate a Newton's cradle.";
+    const sample = "Point to step 1 on the blackboard: momentum is mass times velocity. Then point to step 2: force changes momentum. Then point to step 3: the cradle keeps moving.";
     let review = null;
 
     const findings = document.querySelector("#findings");
-    const notes = document.querySelector("#notes");
+    const board = document.querySelector("#board");
     const limitations = document.querySelector("#limitations");
 
     function list(target, items, empty) {
@@ -164,46 +128,12 @@
     }
 
     fetch("/api/config").then((response) => response.json()).then((config) => {
-      document.querySelector("#test-mode").checked = Boolean(config.test);
-      const background = document.querySelector("#background");
-      if (config.background && ![...background.options].some((option) => option.value === config.background)) {
-        const extra = document.createElement("option");
-        extra.value = config.background;
-        extra.textContent = config.background;
-        background.append(extra);
-      }
-      if (config.background) background.value = config.background;
-      if (config.avatar_id) document.querySelector("#avatar").value = config.avatar_id;
+      document.querySelector("#avatar-name").textContent = config.avatar_name || "Dante";
+      if (config.max_seconds) document.querySelector("#max-seconds").textContent = config.max_seconds;
     });
 
     document.querySelector("#sample").addEventListener("click", () => {
       document.querySelector("#prompt").value = sample;
-    });
-
-    document.querySelector("#footage-form").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const result = document.querySelector("#footage-result");
-      const file = document.querySelector("#footage").files[0];
-      if (!file) {
-        result.innerHTML = "<p class='error'>Choose a footage file.</p>";
-        return;
-      }
-      const body = new FormData();
-      body.append("footage", file);
-      result.textContent = "Checking footage…";
-      const response = await fetch("/api/footage", { method: "POST", body });
-      const report = await response.json();
-      result.replaceChildren();
-      const heading = document.createElement("p");
-      heading.className = report.ok ? "ok" : "error";
-      heading.textContent = report.ok ? "Footage meets the file checks." : "Footage needs another take.";
-      const items = document.createElement("ul");
-      for (const line of [...(report.errors || []), ...(report.warnings || [])]) {
-        const item = document.createElement("li");
-        item.textContent = line;
-        items.append(item);
-      }
-      result.append(heading, items);
     });
 
     document.querySelector("#refine").addEventListener("click", async () => {
@@ -226,7 +156,7 @@
         [...(body.actions || []), ...(body.objects || [])].map((item) => `${item.label} (${item.score})`),
         "No action or object stood out."
       );
-      list(notes, body.direction_notes || [], "No stage directions were pulled out of the script.");
+      list(board, body.overlay_text || [], "No blackboard text was found.");
       limitations.replaceChildren();
       for (const line of body.limitations || []) {
         const note = document.createElement("p");
@@ -246,29 +176,29 @@
         status.textContent = "Refine a prompt first.";
         return;
       }
-      status.textContent = "Submitting the script to Synthesia…";
+      const seconds = document.querySelector("#max-seconds").textContent;
+      const plates = Math.max(1, (review.overlay_text || []).length);
+      status.textContent = `Submitting ${plates} green-screen plate(s), about ${seconds} seconds of speech in total. This render spends API credits.`;
       const response = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           script_text: document.querySelector("#script").value,
           original_prompt: review.original_prompt,
-          direction_notes: review.direction_notes,
           overlay_text: review.overlay_text,
           actions: review.actions,
           objects: review.objects,
-          avatar_id: document.querySelector("#avatar").value,
-          background: document.querySelector("#background").value,
-          test: document.querySelector("#test-mode").checked,
           title: review.original_prompt
         })
       });
       const body = await response.json();
+      if (body.script_text) document.querySelector("#script").value = body.script_text;
       if (!response.ok) {
-        status.textContent = body.error || "Synthesia did not start a render.";
+        status.textContent = body.error || "HeyGen did not start a render.";
         return;
       }
-      status.textContent = `Rendering ${body.id}. This usually takes a few minutes.`;
+      const limit = body.clipped ? " The script was shortened to stay inside the time limit." : "";
+      status.textContent = `Rendering ${body.id}.${limit} This usually takes a few minutes.`;
       poll(body.id);
     });
 
@@ -276,7 +206,7 @@
       const status = document.querySelector("#generate-status");
       const response = await fetch(`/api/videos/${id}`);
       const body = await response.json();
-      if (body.error && body.status !== "complete") {
+      if (body.error && body.status !== "completed") {
         status.textContent = body.error;
         return;
       }
@@ -288,8 +218,11 @@
         document.querySelector("#player").replaceChildren(video);
         return;
       }
-      status.textContent = `Rendering ${id}: ${body.status || "in progress"}.`;
-      if (body.status === "error" || body.status === "rejected" || body.status === "deleted") return;
+      if (body.status === "failed") {
+        status.textContent = body.failure_message || "HeyGen marked the video as failed.";
+        return;
+      }
+      status.textContent = body.detail || `Rendering ${id}: ${body.status || "in progress"}.`;
       setTimeout(() => poll(id), 5000);
     }
   </script>

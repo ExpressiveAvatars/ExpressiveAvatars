@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve the local page for footage check, prompt review, and video generation."""
+"""Serve the local page for prompt review and HeyGen video generation."""
 
 from __future__ import annotations
 

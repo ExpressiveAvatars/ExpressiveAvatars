@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Submit a reviewed script to a Synthesia personal avatar and download the mp4."""
+"""Submit a reviewed script to the HeyGen sample avatar and download the mp4."""
 
 from __future__ import annotations
 
@@ -10,9 +10,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from expressive_avatars.composite import CompositeError, assemble_lesson
 from expressive_avatars.config import Settings
-from expressive_avatars.scripting import PromptRejected, ensure_allowed, video_description, video_title
-from expressive_avatars.synthesia_client import SynthesiaClient, SynthesiaError
+from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
+from expressive_avatars.scripting import PromptRejected, ensure_allowed, lesson_steps, video_title
 
 
 def main() -> int:
@@ -43,18 +44,24 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 2
 
+    steps, clipped = lesson_steps(script, settings.max_seconds)
+    if not steps:
+        print("The script has no text to put on the blackboard.", file=sys.stderr)
+        return 1
+    script = " ".join(step["speech"] for step in steps)
     original = review.get("original_prompt") or script
-    notes = review.get("direction_notes") or []
-    overlays = review.get("overlay_text") or []
-    print(f"Avatar: {settings.avatar_id or '(missing — set SYNTHESIA_AVATAR_ID)'}")
-    print(f"Background: {settings.background}")
-    print("Mode: watermarked test" if settings.test else "Mode: billed render")
-    if notes:
-        print("Direction notes kept out of the script:")
-        for note in notes:
-            print(f"  - {note}")
-    if overlays:
-        print("Overlay after render: " + ", ".join(overlays))
+    print(f"Avatar: {settings.avatar_name} ({settings.avatar_id})")
+    print(f"Engine: {settings.engine}")
+    print(f"Voice: {settings.voice_id}")
+    print(f"Plates: {len(steps)} green-screen render(s). The line is drawn beside the fingertip afterward.")
+    print(f"Length: about {settings.max_seconds} seconds of speech.")
+    if clipped:
+        print("The script was shortened to stay inside that limit.")
+    print("Billing: HeyGen charges this render by the second. There is no free test video.")
+    print("Pointing:")
+    for step in steps:
+        print(f"  - {step['board']}")
+        print(f"    {step['motion']}")
     print("\nSpoken script:\n")
     print(script)
 
@@ -62,42 +69,47 @@ def main() -> int:
         if not sys.stdin.isatty():
             print("\nRe-run with --yes to submit from a non-interactive shell.", file=sys.stderr)
             return 1
-        answer = input("\nSubmit this script to Synthesia? [y/N] ").strip().lower()
+        answer = input("\nSubmit this script to HeyGen? [y/N] ").strip().lower()
         if answer not in {"y", "yes"}:
             print("Not submitted. Edit the review JSON, or pass --script, and run this again.")
             return 0
 
-    client = SynthesiaClient(settings.api_key)
+    client = HeyGenClient(settings.api_key)
+    settings.output_dir.mkdir(parents=True, exist_ok=True)
+    paths = []
     try:
-        created = client.create_video(
-            script_text=script,
-            avatar_id=settings.avatar_id,
-            background=settings.background,
-            title=video_title(original),
-            description=video_description(notes, overlays),
-            test=settings.test,
-            visibility=settings.visibility,
-            aspect_ratio=settings.aspect_ratio,
-            voice=settings.voice,
-        )
-        video_id = created.get("id")
-        if not video_id:
-            print(f"Synthesia did not return a video ID: {created}", file=sys.stderr)
-            return 1
-        print(f"Rendering {video_id}…")
+        for step in steps:
+            created = client.create_plate(
+                script_text=step["speech"],
+                avatar_id=settings.avatar_id,
+                voice_id=settings.voice_id,
+                title=f"{video_title(original)} step {step['index']}",
+                aspect_ratio=settings.aspect_ratio,
+                resolution=settings.resolution,
+                engine=settings.engine,
+                motion_prompt=step["motion"],
+            )
+            video_id = created.get("id")
+            if not video_id:
+                print(f"HeyGen did not return a video ID: {created}", file=sys.stderr)
+                return 1
+            print(f"Rendering plate {step['index']} ({video_id})…")
 
-        def report(video: dict) -> None:
-            print(f"  status: {video.get('status')}")
+            def report(video: dict) -> None:
+                print(f"  status: {video.get('status')}")
 
-        finished = client.wait_until_complete(
-            video_id,
-            timeout_seconds=settings.timeout_seconds,
-            poll_seconds=settings.poll_seconds,
-            on_status=report,
-        )
-        destination = settings.output_dir / f"{video_id}.mp4"
-        client.download(finished["download"], destination)
-    except SynthesiaError as exc:
+            finished = client.wait_until_complete(
+                video_id,
+                timeout_seconds=settings.timeout_seconds,
+                poll_seconds=settings.poll_seconds,
+                on_status=report,
+            )
+            path = settings.output_dir / f"{video_id}.mp4"
+            client.download(finished["video_url"], path)
+            paths.append(path)
+        destination = settings.output_dir / "lesson.mp4"
+        assemble_lesson(paths, steps, destination)
+    except (HeyGenError, CompositeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 

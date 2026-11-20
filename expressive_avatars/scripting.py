@@ -1,4 +1,4 @@
-"""Turn extracted actions into a spoken script Synthesia can read."""
+"""Turn extracted actions into a spoken script a HeyGen avatar can read."""
 
 from __future__ import annotations
 
@@ -20,11 +20,23 @@ _BLOCKED = re.compile(
 _BOARD = {"blackboard", "whiteboard"}
 _NOT_A_PROP = _BOARD | {"equation", "chalk"}
 
-SYNTHESIA_LIMIT = (
-    "A Synthesia personal avatar speaks this script and uses the gestures it learned "
-    "from the reference footage. It will not walk, write, or handle objects. "
-    "Direction notes record those actions. Put equations on screen as graphics after the render."
+AVATAR_LIMIT = (
+    "Each step is a green-screen plate. The pointing hand stays close to his chest. "
+    "After the render, that step's line is drawn beside the fingertip. "
+    "The avatar does not walk, write, demonstrate, or read an equation."
 )
+
+SAMPLE_PROMPT = (
+    "Point to step 1 on the blackboard: momentum is mass times velocity. "
+    "Then point to step 2: force changes momentum. "
+    "Then point to step 3: the cradle keeps moving."
+)
+
+_STEP_MARK = re.compile(r"\bstep\s+(1|2|3|one|two|three)\b", re.IGNORECASE)
+_STEP_INDEX = {"1": 1, "one": 1, "2": 2, "two": 2, "3": 3, "three": 3}
+
+# Slow narration, so a clipped script stays within the billed length.
+_WORDS_PER_SECOND = 2.0
 
 
 class PromptRejected(ValueError):
@@ -86,26 +98,10 @@ def speak_equation(equation: str) -> str:
     return f"{speak_side(left)} equals {speak_side(right)}"
 
 
-def escape_script(text: str) -> str:
-    return (
-        text.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace('"', "&quot;")
-    )
-
-
-def equation_tag(equation: str) -> str:
-    return (
-        f'<sub alias="{escape_script(speak_equation(equation))}">'
-        f"{escape_script(equation.strip())}</sub>"
-    )
-
-
-def _with_equation_tags(text: str, equations: list[str]) -> str:
-    rendered = escape_script(text)
+def _with_spoken_equations(text: str, equations: list[str]) -> str:
+    rendered = text
     for equation in equations:
-        rendered = rendered.replace(escape_script(equation), equation_tag(equation), 1)
+        rendered = rendered.replace(equation, speak_equation(equation), 1)
     return rendered
 
 
@@ -125,7 +121,7 @@ def compose_cue(actions: list[Match], objects: list[Match], equations: list[str]
     parts: list[str] = []
 
     if "write" in action_labels and equations:
-        parts.append(f"I'll write {equation_tag(equations[0])}")
+        parts.append(f"I'll write {speak_equation(equations[0])}")
     elif "write" in action_labels and board:
         parts.append(f"I'll write this on the {board}")
     elif "write" in action_labels:
@@ -178,30 +174,128 @@ def render_script(plans: list[SentencePlan]) -> tuple[str, list[str]]:
         physical = [match for match in plan.actions if match.label in PHYSICAL_ACTIONS]
         if plan.is_direction:
             spoken_parts.append(compose_cue(plan.actions, plan.objects, plan.equations))
-            spoken_parts.append('<break time="1s"/>')
             notes.append(plan.text)
             continue
-        spoken_parts.append(_with_equation_tags(plan.text, plan.equations))
+        spoken_parts.append(_with_spoken_equations(plan.text, plan.equations))
         if physical:
-            spoken_parts.append('<break time="1s"/>')
             notes.append(plan.text)
     script = " ".join(part for part in spoken_parts if part).strip()
     script = re.sub(r"\s+", " ", script)
     return script, notes
 
 
+def extract_steps(text: str) -> list[dict]:
+    """Pull up to three 'step N' lines out of a prompt. Empty when none are marked."""
+    matches = list(_STEP_MARK.finditer(text or ""))
+    steps = []
+    seen = set()
+    for index, match in enumerate(matches):
+        number = _STEP_INDEX[match.group(1).lower()]
+        if number in seen:
+            continue
+        seen.add(number)
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        body = text[match.end():end]
+        body = re.split(r"\bthen\s+point(?:ing)?\s+to\b", body, maxsplit=1, flags=re.IGNORECASE)[0]
+        body = re.sub(r"^(?:\s*on the blackboard\b\s*[:.-]*)", "", body, flags=re.IGNORECASE)
+        body = body.strip(" \t\n.,:;-")
+        body = re.sub(r"\s+", " ", body)
+        if body:
+            steps.append({"index": number, "text": body})
+        if len(steps) == 3:
+            break
+    return steps
+
+
+def lesson_steps(text: str, max_seconds: int = 10) -> tuple[list[dict], bool]:
+    """Board lines, short speech, and a pointing gesture for each step."""
+    parsed = extract_steps(text)
+    labeled = bool(parsed)
+    cleaned = " ".join((text or "").split())
+    if not parsed and cleaned:
+        parsed = [{"index": 1, "text": cleaned}]
+    if not parsed:
+        return [], False
+    budget = 10**6 if max_seconds <= 0 else max(1, int(max_seconds * _WORDS_PER_SECOND))
+    bodies = [step["text"].split() for step in parsed]
+    overhead = 2 if labeled else 0
+
+    def spoken_words() -> int:
+        return overhead * len(bodies) + sum(len(words) for words in bodies)
+
+    clipped = False
+    while spoken_words() > budget and any(bodies):
+        longest = max(range(len(bodies)), key=lambda index: (len(bodies[index]), -index))
+        if not bodies[longest]:
+            break
+        bodies[longest].pop()
+        clipped = True
+    steps = []
+    for step, words in zip(parsed, bodies):
+        body = " ".join(words)
+        motion = (
+            "Point with a small gesture and keep that hand close to your chest, in front of your shirt. "
+            "Do not reach outward and do not move the other arm."
+        )
+        if labeled:
+            speech = f"Step {step['index']}. {body}".strip()
+            if speech[-1] not in ".!?":
+                speech += "."
+            board = f"Step {step['index']}: {step['text']}"
+        else:
+            speech = body
+            board = step["text"]
+        steps.append(
+            {
+                "index": step["index"],
+                "text": step["text"],
+                "board": board,
+                "speech": speech,
+                "motion": motion,
+            }
+        )
+    return steps, clipped
+
+
+def point_motion(actions, objects) -> str:
+    """Gesture prompt for Avatar IV. Empty when the lesson does not ask for a point."""
+    action_labels = [_label(item) for item in actions or []]
+    if "point" not in action_labels:
+        return ""
+    object_labels = [_label(item) for item in objects or []]
+    target = next((label for label in object_labels if label and label not in _NOT_A_PROP), None)
+    if target:
+        return f"Point with an open hand toward the {target} at the side of the frame."
+    return "Point with an open hand toward the side of the frame."
+
+
+def _label(item) -> str:
+    if isinstance(item, dict):
+        value = item.get("label") or ""
+        return value if isinstance(value, str) else ""
+    if isinstance(item, str):
+        return item
+    return ""
+
+
+def clip_script(text: str, max_seconds: int) -> tuple[str, bool]:
+    """Keep the spoken script short enough for about max_seconds of speech."""
+    cleaned = " ".join((text or "").split())
+    if max_seconds <= 0 or not cleaned:
+        return cleaned, False
+    budget = max(1, int(max_seconds * _WORDS_PER_SECOND))
+    words = cleaned.split(" ")
+    if len(words) <= budget:
+        return cleaned, False
+    clipped = " ".join(words[:budget]).rstrip(",;:")
+    if clipped[-1:] not in ".!?":
+        clipped += "."
+    return clipped, True
+
+
 def video_title(prompt: str) -> str:
     cleaned = re.sub(r"\s+", " ", prompt or "").strip()
     return (cleaned or "Expressive avatar lesson")[:80]
-
-
-def video_description(notes: list[str], overlays: list[str]) -> str:
-    parts = []
-    if notes:
-        parts.append("Directions: " + " ".join(notes))
-    if overlays:
-        parts.append("Overlay after render: " + ", ".join(overlays))
-    return " ".join(parts)[:500]
 
 
 def dedupe_matches(matches: list[Match]) -> list[Match]:
