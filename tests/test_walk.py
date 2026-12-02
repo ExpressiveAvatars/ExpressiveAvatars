@@ -16,6 +16,7 @@ from expressive_avatars.bert_prompt import ActionIdentifier
 from expressive_avatars.composite import (
     assemble_lesson,
     clear_text_origin,
+    detect_reach,
     detect_silhouette,
     keyed_filter,
     resting_box,
@@ -28,9 +29,11 @@ from expressive_avatars.staging import (
     SPOTS,
     MAX_SECONDS,
     block_lesson,
+    gesture_side,
     hand_raised,
     plan_spots,
     pointing_side,
+    reach_side,
     walk_paths,
     walk_seconds,
     wants_walk,
@@ -140,6 +143,13 @@ class StagingTests(unittest.TestCase):
         self.assertIn("toward the left side of the frame (your right)", walking[1]["motion"])
         self.assertIn("toward the left side of the frame (your right)", walking[2]["motion"])
         self.assertTrue(all(step["motion"].startswith("Begin with both arms relaxed") for step in walking))
+
+    def test_walking_is_on_by_default(self) -> None:
+        with patch.dict(os.environ):
+            os.environ.pop("AVATAR_WALK", None)
+            self.assertEqual(Settings.from_env().walk, "always")
+        with patch.dict(os.environ, {"AVATAR_WALK": ""}):
+            self.assertEqual(Settings.from_env().walk, "always")
 
     def test_walk_setting_is_validated(self) -> None:
         with patch.dict(os.environ, {"AVATAR_WALK": "Always"}):
@@ -362,7 +372,92 @@ class PointingTests(unittest.TestCase):
             self.assertLessEqual(text_middle, body_top + 0.4 * span + 1)
 
 
+class GestureTests(unittest.TestCase):
+    # Plate 3 of the first walking generation: the arm points left early on, then the
+    # hand rests in front of the shirt just right of center for the rest of the clip.
+    PLATE_3_TIP = (0.484, 0.51)
+    PLATE_3_BODY = (0.256, 0.028, 0.644, 1.0)
+    PLATE_3_REACH = (0.161, 0.017)
+
+    def test_hand_in_front_of_the_shirt_is_not_a_point(self) -> None:
+        self.assertIsNone(pointing_side(self.PLATE_3_TIP, self.PLATE_3_BODY))
+
+    def test_arm_reach_decides_over_the_fingertip(self) -> None:
+        self.assertEqual(gesture_side(self.PLATE_3_REACH, self.PLATE_3_TIP, self.PLATE_3_BODY), "left")
+        self.assertEqual(gesture_side((0.01, 0.12), (0.2, 0.5), self.PLATE_3_BODY), "right")
+        # No clear reach: fall back to a fingertip well outside the torso, else unknown.
+        self.assertEqual(gesture_side((0.04, 0.03), (0.30, 0.5), self.PLATE_3_BODY), "left")
+        self.assertIsNone(gesture_side((0.04, 0.03), self.PLATE_3_TIP, self.PLATE_3_BODY))
+        self.assertIsNone(reach_side((0.12, 0.10)))
+
+    def test_first_walking_generation_is_blocked_correctly(self) -> None:
+        # Measured reaches for its three plates: all point to screen-left.
+        sides = [reach_side(reach) for reach in ((0.134, 0.017), (0.136, 0.008), self.PLATE_3_REACH)]
+        self.assertEqual(sides, ["left", "left", "left"])
+        paths = block_lesson(sides)
+        self.assertEqual([path["rest"][0] for path in paths], [SPOTS[0], SPOTS[1], SPOTS[1]])
+        self.assertEqual([path["mirror"] for path in paths], [True, False, False])
+
+    def test_text_goes_where_the_gesture_points(self) -> None:
+        avatar = (1138, 508, 1705, 1080)
+        hand = (1500 / 1920, 0.5)  # Right of the body's middle, but the arm reaches left.
+        left, _ = clear_text_origin(avatar, hand, 400, 116, hand_side="left")
+        self.assertLess(left + 400, 1138)
+
+    @unittest.skipUnless(HAS_FFMPEG, "ffmpeg and ffprobe are needed to render")
+    def test_reach_sees_an_arm_that_points_for_part_of_the_clip(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            plate = Path(directory) / "plate.mp4"
+            # Red body with a head; for the first half second a red arm sticks out to the left.
+            video = (
+                "color=c=0x00FF00:s=640x360:d=2,"
+                "drawbox=x=256:y=60:w=128:h=300:color=red:t=fill,"
+                "drawbox=x=290:y=5:w=60:h=55:color=red:t=fill,"
+                "drawbox=x=120:y=180:w=136:h=24:color=red:t=fill:enable='lt(t,0.5)'"
+            )
+            subprocess.run(
+                ["ffmpeg", "-y", "-f", "lavfi", "-i", video, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(plate)],
+                check=True,
+                capture_output=True,
+            )
+            reach = detect_reach(plate, Path(directory))
+        self.assertIsNotNone(reach)
+        self.assertAlmostEqual(reach[0], 136 / 640, delta=0.02)
+        self.assertLess(reach[1], 0.02)
+        self.assertEqual(reach_side(reach), "left")
+
+
 class WalkHookupTests(unittest.TestCase):
+    def test_sample_lesson_walks_without_being_asked(self) -> None:
+        class Client:
+            def create_plate(self, **kwargs):
+                self.motion = kwargs["motion_prompt"]
+                return {"id": "plate-1", "status": "waiting"}
+
+        client = Client()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = WebTests()._settings(Path(directory))
+            self.assertEqual(settings.walk, "always")
+            http = create_app(settings, identifier=object(), client=client).test_client()
+            # The page's "Use sample lesson" text: no mention of walking, no walk action.
+            http.post("/api/generate", json={"script_text": SAMPLE_PROMPT, "original_prompt": SAMPLE_PROMPT})
+            steps = json.loads((Path(directory) / "review.json").read_text())["steps"]
+        self.assertEqual([step["path"] for step in steps], walk_paths(3))
+        self.assertIn("toward the left side of the frame", client.motion)
+
+    def test_never_keeps_the_stationary_video(self) -> None:
+        class Client:
+            def create_plate(self, **kwargs):
+                return {"id": "plate-1", "status": "waiting"}
+
+        with tempfile.TemporaryDirectory() as directory:
+            settings = replace(WebTests()._settings(Path(directory)), walk="never")
+            http = create_app(settings, identifier=object(), client=Client()).test_client()
+            payload = {"script_text": SAMPLE_PROMPT, "actions": [{"label": "walk"}]}
+            http.post("/api/generate", json=payload)
+            steps = json.loads((Path(directory) / "review.json").read_text())["steps"]
+        self.assertTrue(all("path" not in step for step in steps))
+
     def test_generate_stages_a_walk_when_the_review_asked_for_one(self) -> None:
         class Client:
             def create_plate(self, **kwargs):

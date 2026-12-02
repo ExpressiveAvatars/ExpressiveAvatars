@@ -24,7 +24,7 @@ _NOT_A_PROP = _BOARD | {"equation", "chalk"}
 AVATAR_LIMIT = (
     "Each step is a green-screen plate. The pointing hand stays close to his chest. "
     "After the render, that step's line is drawn beside the fingertip. "
-    "When the prompt asks the avatar to walk, it glides across the board once, midway through the lesson, and is cropped at the waist; its legs do not move. "
+    "The avatar walks in and glides across the board once, midway through the lesson, and is cropped at the waist; its legs do not move. "
     "The avatar does not write, demonstrate, or read an equation."
 )
 

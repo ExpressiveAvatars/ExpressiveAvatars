@@ -14,6 +14,8 @@ rendered gesture afterwards (block_lesson), mirroring a plate that points away.
 from __future__ import annotations
 
 WALK_MODES = {"auto", "always", "never"}
+# Every lesson walks unless AVATAR_WALK says otherwise.
+DEFAULT_WALK_MODE = "always"
 
 # Plate scale and the anchor height that crops the plate at Dante's waist.
 SCALE = 0.75
@@ -31,8 +33,13 @@ MAX_SECONDS = 3.5
 # Vertical bob per footstep, in pixels, and footsteps per second at that pace.
 BOB = 5.0
 CADENCE = 1.6
-# A hand this far (in plate widths) from the body's center counts as pointing to a side.
-POINT_OFFSET = 0.03
+# A fingertip this far (in plate widths) from the body's center is outside the torso,
+# so it counts as pointing to that side. A hand resting in front of the shirt does not.
+POINT_OFFSET = 0.08
+# An arm reaching this far (in plate widths) past its resting reach, and at least
+# REACH_RATIO times as far as the other arm, counts as pointing to its side.
+REACH_MIN = 0.08
+REACH_RATIO = 2.0
 # A hand above this share of the body's height counts as raised.
 RAISED_SHARE = 0.6
 # Flip a plate whose gesture points away from its line. Turn off for avatars with
@@ -140,6 +147,36 @@ def pointing_side(
     if abs(offset) < POINT_OFFSET:
         return None
     return "left" if offset < 0 else "right"
+
+
+def reach_side(reach: tuple[float, float] | None) -> str | None:
+    """The side an arm clearly reaches out to, from detect_reach. None when neither stands out."""
+    if reach is None:
+        return None
+    left, right = reach
+    if left >= REACH_MIN and left >= REACH_RATIO * right:
+        return "left"
+    if right >= REACH_MIN and right >= REACH_RATIO * left:
+        return "right"
+    return None
+
+
+def gesture_side(
+    reach: tuple[float, float] | None,
+    fingertip: tuple[float, float] | None,
+    silhouette: tuple[float, float, float, float] | None,
+) -> str | None:
+    """Which side the rendered gesture points to.
+
+    The arm's reach from the green-screen outline decides: it sees the whole arm in
+    every frame, even when the hand tracker misses a moving hand. The fingertip is
+    the fallback, and only counts when it sits clearly outside the torso.
+    """
+    return reach_side(reach) or pointing_side(fingertip, silhouette)
+
+
+def flip_side(side: str | None) -> str | None:
+    return {"left": "right", "right": "left"}.get(side)
 
 
 def hand_raised(

@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from expressive_avatars.staging import WALK_MODES
+from expressive_avatars.staging import DEFAULT_WALK_MODE, WALK_MODES
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,7 +43,7 @@ def _int(name: str, default: int) -> int:
 
 
 def _walk_mode(raw: str) -> str:
-    mode = (raw or "auto").strip().lower() or "auto"
+    mode = (raw or DEFAULT_WALK_MODE).strip().lower() or DEFAULT_WALK_MODE
     if mode not in WALK_MODES:
         raise ValueError(f"AVATAR_WALK must be one of {sorted(WALK_MODES)}, not {raw!r}.")
     return mode
@@ -68,7 +68,7 @@ class Settings:
     bert_device: str
     port: int
     output_dir: Path
-    walk: str = "auto"
+    walk: str = DEFAULT_WALK_MODE
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -94,5 +94,5 @@ class Settings:
             bert_device=os.getenv("BERT_DEVICE", "cpu").strip() or "cpu",
             port=_int("PORT", 5000),
             output_dir=output,
-            walk=_walk_mode(os.getenv("AVATAR_WALK", "auto")),
+            walk=_walk_mode(os.getenv("AVATAR_WALK", DEFAULT_WALK_MODE)),
         )

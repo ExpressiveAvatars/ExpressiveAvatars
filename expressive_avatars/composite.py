@@ -14,6 +14,8 @@ from expressive_avatars.staging import (
     CADENCE,
     DEFAULT_WALK,
     block_lesson,
+    flip_side,
+    gesture_side,
     hand_raised,
     mirror_box,
     mirror_point,
@@ -76,6 +78,7 @@ def clear_text_origin(
     block_height: int,
     *,
     raised: bool | None = None,
+    hand_side: str | None = None,
     width: int = WIDTH,
     height: int = HEIGHT,
 ) -> tuple[int, int]:
@@ -90,14 +93,15 @@ def clear_text_origin(
     the hand, but only within _TEXT_BAND (face to chest), so the line never drifts
     above the head or down to the board's bottom edge. raised says whether the hand
     is high on the body; left as None, a hand above _RAISED_HAND of the frame counts.
+    hand_side ("left" or "right") is the side the gesture points to, when already
+    known; left as None it is read from the fingertip.
     """
     left, body_top, right, body_bottom = avatar_box
     room_left = left - _TEXT_GAP - _TEXT_MARGIN
     room_right = width - _TEXT_MARGIN - right - _TEXT_GAP
     rooms = {"left": room_left, "right": room_right}
     fits = [side for side, room in rooms.items() if room >= block_width]
-    hand_side = None
-    if fingertip is not None:
+    if hand_side is None and fingertip is not None:
         hand_side = "right" if fingertip[0] * width >= (left + right) / 2 else "left"
     if hand_side in fits:
         side = hand_side
@@ -178,6 +182,7 @@ def draw_walk_layers(
     avatar_box: tuple[float, float, float, float],
     fingertip: tuple[float, float] | None,
     raised: bool | None = None,
+    hand_side: str | None = None,
 ) -> tuple[bytes, bytes, tuple[int, int, int, int]]:
     """An empty board, a transparent layer with the step's line clear of the avatar, and the line's box.
 
@@ -186,7 +191,9 @@ def draw_walk_layers(
     layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
     heading, wrapped, block_width, block_height = _step_lines(draw, step)
-    left, top = clear_text_origin(avatar_box, fingertip, block_width, block_height, raised=raised)
+    left, top = clear_text_origin(
+        avatar_box, fingertip, block_width, block_height, raised=raised, hand_side=hand_side
+    )
     _draw_lines(draw, (left, top), heading, wrapped)
     return _png(_blank_board()), _png(layer), (left, top, left + block_width, top + block_height)
 
@@ -241,40 +248,46 @@ def detect_fingertip(video_path: Path, work: Path | None = None) -> tuple[float,
     return pointing_tip(tips)
 
 
-def detect_silhouette(
-    video_path: Path, work: Path | None = None
-) -> tuple[float, float, float, float] | None:
-    """Normalized left, top, right, bottom of everything that is not green screen, over a few frames.
+def _subject_masks(video_path: Path, work: Path | None = None) -> list:
+    """Boolean not-green-screen masks for frames sampled 4 times a second across the whole plate.
 
-    None when ffmpeg or numpy is missing or no frame has a subject.
+    Empty when ffmpeg or numpy is missing or the plate cannot be read.
     """
     if shutil.which("ffmpeg") is None:
-        return None
+        return []
     try:
         import numpy as np
     except ImportError:
-        return None
+        return []
     folder = work or video_path.parent / f"{video_path.stem}-frames"
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("sil-*.png"):
         old.unlink()
     probe = subprocess.run(
-        ["ffmpeg", "-y", "-i", str(video_path), "-vf", "fps=2,scale=320:-1", str(folder / "sil-%02d.png")],
+        ["ffmpeg", "-y", "-i", str(video_path), "-vf", "fps=4,scale=320:-1", str(folder / "sil-%03d.png")],
         capture_output=True,
         check=False,
     )
     frames = sorted(folder.glob("sil-*.png"))
-    if probe.returncode != 0 or not frames:
-        return None
-    boxes = []
-    for frame in frames[:12]:
+    if probe.returncode != 0:
+        return []
+    masks = []
+    for frame in frames:
         with Image.open(frame) as image:
             pixels = np.asarray(image.convert("RGB"), dtype=np.int16)
         red, green, blue = pixels[..., 0], pixels[..., 1], pixels[..., 2]
-        subject = ~((green > 90) & (green - red > 40) & (green - blue > 40))
-        box = _mask_box(subject)
-        if box is not None:
-            boxes.append(box)
+        masks.append(~((green > 90) & (green - red > 40) & (green - blue > 40)))
+    return masks
+
+
+def detect_silhouette(
+    video_path: Path, work: Path | None = None
+) -> tuple[float, float, float, float] | None:
+    """Normalized left, top, right, bottom of everything that is not green screen, across the plate.
+
+    None when ffmpeg or numpy is missing or no frame has a subject.
+    """
+    boxes = [box for box in map(_mask_box, _subject_masks(video_path, work)) if box is not None]
     if not boxes:
         return None
     return (
@@ -283,6 +296,29 @@ def detect_silhouette(
         max(box[2] for box in boxes),
         max(box[3] for box in boxes),
     )
+
+
+def detect_reach(video_path: Path, work: Path | None = None) -> tuple[float, float] | None:
+    """How far the arms extend beyond their resting reach, left and right, in plate widths.
+
+    For each frame, reach is measured from the head's center line to the outermost
+    part of the body between chest and waist. A side's extension is its largest
+    reach minus its smallest, so a body that simply stands turned (one side always
+    wider) does not count as pointing. None when no frame has a subject.
+    """
+    lefts, rights = [], []
+    for mask in _subject_masks(video_path, work):
+        height, width = mask.shape
+        head = mask[int(0.03 * height):int(0.15 * height)].any(axis=0).nonzero()[0]
+        band = (mask[int(0.35 * height):int(0.8 * height)].mean(axis=0) > 0.01).nonzero()[0]
+        if len(head) == 0 or len(band) == 0:
+            continue
+        axis = (head[0] + head[-1] + 1) / 2
+        lefts.append((axis - band[0]) / width)
+        rights.append((band[-1] + 1 - axis) / width)
+    if not lefts:
+        return None
+    return (max(lefts) - min(lefts), max(rights) - min(rights))
 
 
 def _mask_box(mask) -> tuple[float, float, float, float] | None:
@@ -409,6 +445,7 @@ def assemble_lesson(
     work: Path | None = None,
     fingertip_at=detect_fingertip,
     silhouette_at=detect_silhouette,
+    reach_at=detect_reach,
 ) -> dict:
     """Key each green plate over a board whose text sits beside that plate's fingertip.
 
@@ -429,14 +466,16 @@ def assemble_lesson(
     tips = [fingertip_at(plate, folder) for plate, _step in pairs]
     shapes = [silhouette_at(plate, folder) if step.get("path") else None for plate, step in pairs]
     paths = [step.get("path") for _plate, step in pairs]
-    rendered = [pointing_side(tip, shape) for tip, shape in zip(tips, shapes)]
+    reaches = [reach_at(plate, folder) if step.get("path") else None for plate, step in pairs]
+    rendered = [gesture_side(reach, tip, shape) for reach, tip, shape in zip(reaches, tips, shapes)]
     if paths and all(path and path.get("auto") for path in paths):
         paths = block_lesson(rendered)
     clips: list[Path] = []
     placed: list[dict] = []
     for index, ((plate, step), tip, shape, path) in enumerate(zip(pairs, tips, shapes, paths)):
+        side = rendered[index]
         if path and path.get("mirror"):
-            tip, shape = mirror_point(tip), mirror_box(shape)
+            tip, shape, side = mirror_point(tip), mirror_box(shape), flip_side(side)
         fingertip = resting_fingertip(tip, path)
         board = folder / f"board-{index}.png"
         clip = folder / f"scene-{index}.mp4"
@@ -447,7 +486,7 @@ def assemble_lesson(
         else:
             avatar = resting_box(shape, path)
             raised = hand_raised(tip, shape) if shape is not None else None
-            blank, text, text_box = draw_walk_layers(step, avatar, fingertip, raised)
+            blank, text, text_box = draw_walk_layers(step, avatar, fingertip, raised, side)
             board.write_bytes(blank)
             layer = folder / f"text-{index}.png"
             layer.write_bytes(text)
@@ -459,7 +498,8 @@ def assemble_lesson(
                     "walk_seconds": walk_hold(path),
                     "path": path,
                     "rendered_pointing": rendered[index],
-                    "pointing": pointing_side(tip, shape),
+                    "reach": reaches[index],
+                    "pointing": side,
                     "mirrored": bool(path.get("mirror")),
                     "raised": raised,
                 }
