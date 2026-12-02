@@ -15,6 +15,7 @@ from expressive_avatars.composite import CompositeError, assemble_lesson
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
 from expressive_avatars.scripting import ensure_allowed, lesson_steps, video_title
+from expressive_avatars.staging import wants_walk
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _DOWNLOADS = threading.Lock()
@@ -87,7 +88,8 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
         except PromptRejected as exc:
             return jsonify({"error": str(exc)}), 400
 
-        steps, clipped = lesson_steps(script, settings.max_seconds)
+        walk = wants_walk(settings.walk, payload.get("actions"))
+        steps, clipped = lesson_steps(script, settings.max_seconds, walk=walk)
         if not steps:
             return jsonify({"error": "The script has no text to put on the blackboard."}), 400
         script = " ".join(step["speech"] for step in steps)

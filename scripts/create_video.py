@@ -14,6 +14,7 @@ from expressive_avatars.composite import CompositeError, assemble_lesson
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
 from expressive_avatars.scripting import PromptRejected, ensure_allowed, lesson_steps, video_title
+from expressive_avatars.staging import wants_walk
 
 
 def main() -> int:
@@ -44,7 +45,8 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 2
 
-    steps, clipped = lesson_steps(script, settings.max_seconds)
+    walk = wants_walk(settings.walk, review.get("actions"))
+    steps, clipped = lesson_steps(script, settings.max_seconds, walk=walk)
     if not steps:
         print("The script has no text to put on the blackboard.", file=sys.stderr)
         return 1
@@ -55,6 +57,8 @@ def main() -> int:
     print(f"Voice: {settings.voice_id}")
     print(f"Plates: {len(steps)} green-screen render(s). The line is drawn beside the fingertip afterward.")
     print(f"Length: about {settings.max_seconds} seconds of speech.")
+    if walk:
+        print("Walking: the avatar walks in, then crosses the board between steps. This adds no render cost.")
     if clipped:
         print("The script was shortened to stay inside that limit.")
     print("Billing: HeyGen charges this render by the second. There is no free test video.")

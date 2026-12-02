@@ -203,7 +203,8 @@ class ActionIdentifier:
 
 
 # The lesson points at blackboard text. These stay out of the review.
-_UNUSED_ACTIONS = {"write", "demonstrate", "walk"}
+# "walk" is kept: in auto mode it turns on the walking composite.
+_UNUSED_ACTIONS = {"write", "demonstrate"}
 _UNUSED_OBJECTS = {"equation"}
 
 

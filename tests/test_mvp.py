@@ -12,7 +12,14 @@ from expressive_avatars.catalog import ACTIONS
 from expressive_avatars.config import SAMPLE_AVATAR_ID, SAMPLE_VOICE_ID, Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
 from expressive_avatars.blackboard import draw_blackboard
-from expressive_avatars.composite import assemble_lesson, pointing_tip, text_origin
+from expressive_avatars.composite import (
+    assemble_lesson,
+    keyed_filter,
+    pointing_tip,
+    resting_fingertip,
+    text_origin,
+    walk_overlay,
+)
 from expressive_avatars.heygen_client import PLATE_GREEN
 from expressive_avatars.scripting import SAMPLE_PROMPT, PromptRejected, clip_script, lesson_steps, point_motion, speak_equation
 from expressive_avatars.web import create_app
@@ -280,6 +287,75 @@ class HeyGenTests(unittest.TestCase):
                 text=True,
             )
             self.assertGreater(float(probe.stdout.strip()), 0.8)
+
+    def test_walk_path_slides_the_plate_to_its_rest_position(self) -> None:
+        path = {"enter": (-0.35, 1.0), "rest": (0.5, 1.0), "walk_seconds": 2.0, "scale": 0.5, "bob": 6}
+        x, y, width, height = walk_overlay(path)
+        self.assertEqual((width, height), (960, 540))
+        ease = "min(t/2,1)*min(t/2,1)*(3-2*min(t/2,1))"
+        self.assertEqual(x, f"-1152+1632*{ease}")
+        self.assertEqual(y, f"540+0*{ease}-6*abs(sin(PI*1.6*t))*lt(t,2)")
+        still_x, still_y, _, _ = walk_overlay({**path, "walk_seconds": 0})
+        self.assertEqual((still_x, still_y), ("480", "540"))
+        self.assertIn("overlay=0:0", keyed_filter(None)[0])
+        self.assertIn(f"overlay=x='-1152+1632*{ease}'", keyed_filter(path)[0])
+
+    def test_fingertip_follows_the_scaled_plate(self) -> None:
+        path = {"rest": (0.5, 1.0), "scale": 0.5}
+        self.assertEqual(resting_fingertip((0.5, 0.5), path), (0.5, 0.75))
+        self.assertEqual(resting_fingertip((0.7, 0.4), None), (0.7, 0.4))
+        self.assertIsNone(resting_fingertip(None, path))
+
+    def test_walking_plate_lands_beside_the_board_text(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            plate = folder / "plate.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=red:s=320x180:d=1",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=44100:cl=mono",
+                    "-shortest",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    str(plate),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            lesson = folder / "lesson.mp4"
+            step = {
+                "index": 1,
+                "text": "momentum",
+                "path": {"enter": (-0.35, 1.0), "rest": (0.5, 1.0), "walk_seconds": 0.3, "scale": 0.5},
+            }
+            assemble_lesson([plate], [step], lesson, fingertip_at=lambda path, work: (0.7, 0.4))
+            self.assertTrue(lesson.is_file())
+            frame = folder / "frame.png"
+            subprocess.run(
+                ["ffmpeg", "-y", "-ss", "0.8", "-i", str(lesson), "-frames:v", "1", str(frame)],
+                check=True,
+                capture_output=True,
+            )
+            from PIL import Image
+
+            image = Image.open(frame).convert("RGB")
+            # After the walk the red plate rests at x 480-1440, y 540-1080; outside it the board shows.
+            self.assertGreater(image.getpixel((960, 800))[0], 150)
+            self.assertLess(image.getpixel((8, 8))[0], 80)
 
     def test_script_is_clipped_to_about_ten_seconds(self) -> None:
         words = " ".join(f"word{index}" for index in range(40))

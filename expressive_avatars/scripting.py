@@ -6,6 +6,7 @@ import re
 from dataclasses import asdict, dataclass, field
 
 from expressive_avatars.catalog import PHYSICAL_ACTIONS
+from expressive_avatars.staging import point_direction, walk_paths
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 _EQUATION = re.compile(
@@ -23,7 +24,8 @@ _NOT_A_PROP = _BOARD | {"equation", "chalk"}
 AVATAR_LIMIT = (
     "Each step is a green-screen plate. The pointing hand stays close to his chest. "
     "After the render, that step's line is drawn beside the fingertip. "
-    "The avatar does not walk, write, demonstrate, or read an equation."
+    "When the prompt asks the avatar to walk, it glides across the board once, midway through the lesson, and is cropped at the waist; its legs do not move. "
+    "The avatar does not write, demonstrate, or read an equation."
 )
 
 SAMPLE_PROMPT = (
@@ -207,8 +209,12 @@ def extract_steps(text: str) -> list[dict]:
     return steps
 
 
-def lesson_steps(text: str, max_seconds: int = 10) -> tuple[list[dict], bool]:
-    """Board lines, short speech, and a pointing gesture for each step."""
+def lesson_steps(text: str, max_seconds: int = 10, walk: bool = False) -> tuple[list[dict], bool]:
+    """Board lines, short speech, and a pointing gesture for each step.
+
+    With walk, each step also carries a "path": the avatar walks in for step 1 and
+    crosses the board for each step after it.
+    """
     parsed = extract_steps(text)
     labeled = bool(parsed)
     cleaned = " ".join((text or "").split())
@@ -254,7 +260,24 @@ def lesson_steps(text: str, max_seconds: int = 10) -> tuple[list[dict], bool]:
                 "motion": motion,
             }
         )
+    if walk:
+        for step, path in zip(steps, walk_paths(len(steps))):
+            step["path"] = path
+            step["motion"] = walking_motion(path["rest"][0])
     return steps, clipped
+
+
+def walking_motion(spot: float) -> str:
+    """Gesture prompt for a step taught from this spot: point at the open board, where the line goes.
+
+    The plate opens with relaxed arms because its first frame is held while the
+    avatar walks.
+    """
+    return (
+        "Begin with both arms relaxed at your sides. "
+        f"Then point with a small gesture {point_direction(spot)} and keep that hand close to your chest, "
+        "in front of your shirt. Do not reach outward and do not move the other arm."
+    )
 
 
 def point_motion(actions, objects) -> str:
