@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw
 
 from expressive_avatars.arm import Piece, _drop_held_object, erase_mask, render_arm, rig_from_body, rig_from_pose, solve_elbow
 from expressive_avatars.chalk import HandTrack
-from expressive_avatars.writing import StillBody, choose_side, gesture_zone
+from expressive_avatars.writing import StillBody, blend_still, choose_side
 from expressive_avatars.strokes import Reveal, plan_strokes, trace
 from expressive_avatars.writing import ARM_MOTION, assemble_written_lesson, key_plate, stage_steps, writing_region
 
@@ -174,18 +174,14 @@ class RealFootageTests(unittest.TestCase):
         self.assertTrue((piece.image[:5, :, 3] == 255).all())
         self.assertTrue((piece.image[5:, :, 3] == 0).all())
 
-    def test_gestures_are_only_replaced_where_the_hands_moved(self) -> None:
-        calm = _turned_pose(0.9)
-        still = StillBody(np.zeros((1080, 1920, 3), np.float32), np.zeros((1080, 1920), np.float32), np.zeros(2), 300, 20, 0.0, calm)
-        resting = HandTrack(poses=[(0.0, calm), (0.5, calm)])
-        self.assertIsNone(gesture_zone(resting, still, 0.25, 30))
-        raised = dict(calm)
-        raised[16] = (0.43, 0.50, 0.9)
-        raised[20] = (0.42, 0.45, 0.9)
-        zone = gesture_zone(HandTrack(poses=[(0.0, raised), (0.5, raised)]), still, 0.25, 30)
-        self.assertIsNotNone(zone)
-        self.assertEqual(zone[int(0.50 * 270), int(0.43 * 480)], 1)
-        self.assertEqual(zone[int(0.30 * 270), int(0.52 * 480)], 0)  # the collar stays live
+    def test_live_head_still_body(self) -> None:
+        live = np.full((1080, 1920, 3), 200, np.float32)
+        still = StillBody(np.zeros((1080, 1920, 3), np.float32), np.ones((1080, 1920), np.float32), np.zeros(2), 300, 10, 0.0, None)
+        rgb, alpha = blend_still(live, np.ones((1080, 1920), np.float32), still, np.zeros(2))
+        self.assertEqual(rgb[200, 900, 0], 200)  # head: live
+        self.assertEqual(rgb[700, 900, 0], 0)  # body: still, every frame
+        moved, _ = blend_still(live, np.ones((1080, 1920), np.float32), still, np.array([0.0, 40.0]))
+        self.assertEqual(moved[330, 900, 0], 200)  # the seam follows the body's sway
 
     def test_writing_side_setting(self) -> None:
         self.assertEqual(choose_side([], "right"), "right")

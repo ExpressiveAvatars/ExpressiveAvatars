@@ -30,7 +30,7 @@ _POSE_URL = (
 )
 # MediaPipe pose indices, as (arm on the image's left, arm on the image's right).
 # The avatar faces the camera, so the image's left is the avatar's own right.
-LANDMARKS = {"shoulder": (12, 11), "elbow": (14, 13), "wrist": (16, 15), "index": (20, 19), "hip": (24, 23)}
+LANDMARKS = {"shoulder": (12, 11), "elbow": (14, 13), "wrist": (16, 15), "index": (20, 19), "hip": (24, 23), "mouth": (9, 10)}
 CHALK_COLOR = (246, 244, 236)
 CHALK_LENGTH = 0.32  # of the hand's length
 CHALK_THICKNESS = 0.16

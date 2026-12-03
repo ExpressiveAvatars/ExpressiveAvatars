@@ -118,11 +118,20 @@ class StillBody:
     feather: float
     time: float
     pose: dict | None = None
+    # Height of the seam in each column (x): low under the chin, higher beside it so the collar stays still.
+    seam_x: np.ndarray | None = None
 
 
-# Seam height above the shoulder line, as a share of shoulder width, and the blend's half-height.
-SEAM_ABOVE = 0.26
-SEAM_FEATHER = 0.11
+# The seam sits this far from the mouth towards the shoulder line: just under the chin,
+# in the jaw's shadow. Its blend is this share of the shoulder width, either side.
+SEAM_FROM_MOUTH = 0.55
+SEAM_FEATHER = 0.05
+# Fallback when the mouth is not tracked: seam height above the shoulder line, in shoulder widths.
+SEAM_ABOVE = 0.4
+# The body follows the shoulders' sway, averaged over this many seconds either side, so it cannot jitter.
+SWAY_SMOOTHING = 0.5
+# How wide the low part of the seam is, in mouth widths: about the jaw.
+JAW_WIDTH = 2.0
 
 
 def calm_time(track: HandTrack | None) -> float:
@@ -154,7 +163,7 @@ def make_still(frame: np.ndarray, pose: dict[int, tuple[float, float]], rig: Arm
     span = float(np.linalg.norm(other - rig.shoulder))
     if rig.behind:
         # The board-side arm is already hidden behind the body: nothing to remove.
-        return StillBody(rgb, alpha, mid, float(mid[1] - SEAM_ABOVE * span), max(6.0, SEAM_FEATHER * span), time, pose)
+        return _still(rgb, alpha, mid, pose, span, time)
     arm = erase_mask(rig, rig.shoulder, (HEIGHT, WIDTH)) > 0.5
     # The body's edge under the arm: from just inside the shoulder down to the hip.
     inward = (other - rig.shoulder) / (np.linalg.norm(other - rig.shoulder) or 1.0)
@@ -170,92 +179,78 @@ def make_still(frame: np.ndarray, pose: dict[int, tuple[float, float]], rig: Arm
     if inside.any():
         filled = cv2.inpaint(np.clip(rgb, 0, 255).astype(np.uint8), inside.astype(np.uint8) * 255, 9, cv2.INPAINT_TELEA)
         rgb = np.where(inside[..., None], filled.astype(np.float32), rgb)
-    return StillBody(rgb, alpha, mid, float(mid[1] - SEAM_ABOVE * span), max(6.0, SEAM_FEATHER * span), time, pose)
+    return _still(rgb, alpha, mid, pose, span, time)
+
+
+def _still(rgb, alpha, mid, pose, span, time) -> StillBody:
+    seam, feather = _seam(pose, mid, span)
+    return StillBody(rgb, alpha, mid, seam, feather, time, pose, seam_profile(pose, seam, span))
 
 
 def _mid_at(track: HandTrack | None, t: float, fallback: np.ndarray) -> np.ndarray:
+    """Shoulder midpoint at t, averaged over SWAY_SMOOTHING seconds either side."""
     if track is None:
         return fallback
-    points = [track.landmark_at(index, t) for index in LANDMARKS["shoulder"]]
-    if None in points:
-        return fallback
-    return (np.array(points[0]) + np.array(points[1])) / 2 * (WIDTH, HEIGHT)
+    found = []
+    for offset in np.linspace(-SWAY_SMOOTHING, SWAY_SMOOTHING, 5):
+        points = [track.landmark_at(index, t + offset) for index in LANDMARKS["shoulder"]]
+        if None not in points:
+            found.append((np.array(points[0][:2]) + np.array(points[1][:2])) / 2 * (WIDTH, HEIGHT))
+    return np.mean(found, axis=0) if found else fallback
 
 
-# Where the live frame differs from the calm frame by more than this (0-255), it is a gesture.
-GESTURE_DIFFERENCE = 30.0
-GESTURE_GROW = 26
+def seam_profile(pose: dict | None, seam: float, span: float) -> np.ndarray:
+    """Seam height per column: at seam under the jaw, rising to the mouth line beside it."""
+    heights = np.full(WIDTH, seam, dtype=np.float32)
+    if not pose or not all(index in pose for index in LANDMARKS["mouth"]):
+        return heights
+    corners = [np.array(pose[index][:2]) * (WIDTH, HEIGHT) for index in LANDMARKS["mouth"]]
+    center = (corners[0] + corners[1]) / 2
+    half = abs(corners[0][0] - corners[1][0]) / 2 * JAW_WIDTH + 0.05 * span
+    xs = np.arange(WIDTH, dtype=np.float32)
+    outside = np.clip((np.abs(xs - center[0]) - half) / max(8.0, 0.08 * span), 0, 1)
+    return seam + (center[1] - seam) * outside
 
 
-def gesture_zone(
-    track: HandTrack | None, still: StillBody, t: float, radius: float, always: str | None = None
-) -> np.ndarray | None:
-    """Quarter-size mask around both forearms and hands at time t, where they have moved from the calm pose.
+def _seam(pose: dict, mid: np.ndarray, span: float) -> tuple[float, float]:
+    """Seam height and blend half-height for a calm frame's pose."""
+    mouths = [pose[index][1] * HEIGHT for index in LANDMARKS["mouth"] if index in pose]
+    if mouths:
+        mouth = sum(mouths) / len(mouths)
+        seam = mouth + SEAM_FROM_MOUTH * (mid[1] - mouth)
+    else:
+        seam = mid[1] - SEAM_ABOVE * span
+    return float(seam), max(6.0, SEAM_FEATHER * span)
 
-    Only these areas may be replaced, so the collar, neck and the rest of the torso always stay live.
+
+def blend_still(live_rgb: np.ndarray, live_alpha: np.ndarray, still: StillBody, shift: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """HeyGen's live head above the seam (just under the chin), the still body (moved by shift) below it.
+
+    The body never switches between live and still, so nothing pops; HeyGen's gestures
+    simply never appear, and the drawn arm is the only arm that moves.
     """
     import cv2
 
-    if track is None:
-        return None
-    small = np.zeros((HEIGHT // 4, WIDTH // 4), dtype=np.uint8)
-    calm = still.pose
-    drawn = False
-    for side, (elbow, wrist, index) in (("left", (14, 16, 20)), ("right", (13, 15, 19))):
-        points = [track.landmark_at(i, t) for i in (elbow, wrist, index)]
-        if None in points:
-            continue
-        e, w, k = (np.array(p[:2]) * (WIDTH, HEIGHT) for p in points)
-        # always: the board-side arm whose writing is drawn; its real forearm and hand never show.
-        if side != always and calm and wrist in calm:
-            rest = np.array(calm[wrist][:2]) * (WIDTH, HEIGHT)
-            if np.linalg.norm(w - rest) < radius * 0.8:
-                continue
-        tip = w + (k - w) * 1.8
-        line = np.array([e, w, tip]) / 4
-        cv2.polylines(small, [np.round(line).astype(np.int32)], False, 1, max(2, int(radius * 3.4 / 4)))
-        cv2.circle(small, tuple(np.round(tip / 4).astype(int)), max(2, int(radius * 2.2 / 4)), 1, -1)
-        drawn = True
-    return small if drawn else None
-
-
-def blend_still(
-    live_rgb: np.ndarray, live_alpha: np.ndarray, still: StillBody, shift: np.ndarray, zone: np.ndarray | None = None
-) -> tuple[np.ndarray, np.ndarray]:
-    """The live frame, except where a gesture changed it below the collar: there, the calm frame (moved by shift).
-
-    zone (quarter size) limits the replacement to the moving forearms and hands, so small
-    movements of the torso stay live and there is no visible seam.
-    """
-    import cv2
-
-    if abs(shift[0]) > 0.4 or abs(shift[1]) > 0.4:
+    if abs(shift[0]) > 0.25 or abs(shift[1]) > 0.25:
         matrix = np.array([[1, 0, shift[0]], [0, 1, shift[1]]], dtype=np.float64)
         body_rgb = cv2.warpAffine(still.rgb, matrix, (WIDTH, HEIGHT), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         body_alpha = cv2.warpAffine(still.alpha, matrix, (WIDTH, HEIGHT), flags=cv2.INTER_LINEAR, borderValue=0)
     else:
         body_rgb, body_alpha = still.rgb, still.alpha
-    small = (WIDTH // 4, HEIGHT // 4)
-    live_small = cv2.resize(np.dstack([live_rgb * live_alpha[..., None], live_alpha * 255]), small, interpolation=cv2.INTER_AREA)
-    body_small = cv2.resize(np.dstack([body_rgb * body_alpha[..., None], body_alpha * 255]), small, interpolation=cv2.INTER_AREA)
-    difference = cv2.GaussianBlur(np.abs(live_small - body_small).max(axis=2), (0, 0), 1.5)
-    gesture = (difference > GESTURE_DIFFERENCE).astype(np.uint8)
-    if zone is None:
-        return live_rgb, live_alpha
-    gesture &= zone
-    grow = max(1, GESTURE_GROW // 4)
-    gesture = cv2.dilate(gesture, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1)))
-    weight = cv2.GaussianBlur(gesture.astype(np.float32), (0, 0), 2.0)
-    weight = cv2.resize(weight, (WIDTH, HEIGHT), interpolation=cv2.INTER_LINEAR)
-    # Never above the collar: the head and neck are always live.
-    seam = still.seam + shift[1]
-    rows = np.arange(HEIGHT, dtype=np.float32)
-    below = np.clip((rows - seam + still.feather) / (2 * still.feather), 0, 1)[:, None]
-    weight = np.clip(weight, 0, 1) * below
-    return (
-        live_rgb * (1 - weight[..., None]) + body_rgb * weight[..., None],
-        live_alpha * (1 - weight) + body_alpha * weight,
-    )
+    # Signed distance above the seam, per pixel, moved with the body.
+    heights = still.seam_x if still.seam_x is not None else np.full(WIDTH, still.seam, dtype=np.float32)
+    if abs(shift[0]) > 0.25:
+        heights = np.interp(np.arange(WIDTH) - shift[0], np.arange(WIDTH), heights).astype(np.float32)
+    above = (heights[None, :] + shift[1]) - np.arange(HEIGHT, dtype=np.float32)[:, None]
+    feather = still.feather
+    # Both layers overlap across the seam, so whichever shows neck there fills any gap.
+    live_weight = np.clip((above + feather) / feather, 0, 1) * live_alpha
+    body_weight = np.clip((feather - above) / feather, 0, 1) * body_alpha
+    total = live_weight + body_weight
+    safe = np.where(total > 1e-4, total, 1.0)
+    rgb = (live_rgb * live_weight[..., None] + body_rgb * body_weight[..., None]) / safe[..., None]
+    alpha = 1 - (1 - live_weight) * (1 - body_weight)
+    return rgb, alpha
 
 
 def build_rig(track: HandTrack | None, plate: Path, side: str) -> ArmRig:
@@ -412,8 +407,7 @@ def render_written_step(
                 rgb, alpha = key_plate(frame)
                 if still is not None:
                     shift = _mid_at(track, t, still.mid) - still.mid
-                    always = rig.side if rig.behind else None
-                    rgb, alpha = blend_still(rgb, alpha, still, shift, gesture_zone(track, still, t, rig.radius, always))
+                    rgb, alpha = blend_still(rgb, alpha, still, shift)
                     shoulder = rig.shoulder + shift
                 else:
                     shoulder = _shoulder_at(track, rig, t)
