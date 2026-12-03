@@ -59,6 +59,7 @@ class Settings:
     bert_device: str
     port: int
     output_dir: Path
+    chalk_writing: bool = True
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -84,4 +85,5 @@ class Settings:
             bert_device=os.getenv("BERT_DEVICE", "cpu").strip() or "cpu",
             port=_int("PORT", 5000),
             output_dir=output,
+            chalk_writing=os.getenv("CHALK_WRITING", "on").strip().lower() not in {"off", "0", "false", "no"},
         )

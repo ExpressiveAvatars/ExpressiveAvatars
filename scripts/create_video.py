@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from expressive_avatars.chalk import assemble_chalk_lesson
 from expressive_avatars.composite import CompositeError, assemble_lesson
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
@@ -108,7 +109,8 @@ def main() -> int:
             client.download(finished["video_url"], path)
             paths.append(path)
         destination = settings.output_dir / "lesson.mp4"
-        assemble_lesson(paths, steps, destination)
+        assembler = assemble_chalk_lesson if settings.chalk_writing else assemble_lesson
+        assembler(paths, steps, destination)
     except (HeyGenError, CompositeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

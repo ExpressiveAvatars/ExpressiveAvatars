@@ -11,6 +11,7 @@ from pathlib import Path
 from flask import Flask, abort, jsonify, render_template, request, send_from_directory
 
 from expressive_avatars.bert_prompt import PromptRejected, get_identifier
+from expressive_avatars.chalk import assemble_chalk_lesson
 from expressive_avatars.composite import CompositeError, assemble_lesson
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
@@ -147,7 +148,7 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
             abort(404)
         job = _read_job(settings.output_dir, video_id)
         if job is not None:
-            return jsonify(_lesson_status(settings, api(), job, assembler or assemble_lesson))
+            return jsonify(_lesson_status(settings, api(), job, assembler or _default_assembler(settings)))
         try:
             video = api().retrieve_video(video_id)
         except HeyGenError as exc:
@@ -226,6 +227,11 @@ def _lesson_status(settings: Settings, client, job: dict, assembler) -> dict:
     job["status"] = "completed"
     _write_job(settings.output_dir, job)
     return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4"}
+
+
+def _default_assembler(settings: Settings):
+    """Chalk writing unless CHALK_WRITING=off, which restores the MVP's static board."""
+    return assemble_chalk_lesson if settings.chalk_writing else assemble_lesson
 
 
 def _job_path(output_dir: Path, job_id: str) -> Path:
