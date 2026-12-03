@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tokenize a lesson prompt with BERT and write a script for review."""
+"""Generate a 3-stage HeyGen video prompt with GPT-6 Luna and write outputs/review.json."""
 
 from __future__ import annotations
 
@@ -10,15 +10,29 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from expressive_avatars.bert_prompt import PromptRejected, get_identifier
 from expressive_avatars.config import Settings
+from expressive_avatars.frontier_prompt import FrontierPrompter, OpenAIPromptError
+from expressive_avatars.scripting import PromptRejected
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--prompt", help="Lesson prompt, including the actions you want")
-    source.add_argument("--prompt-file", type=Path, help="Text file containing the prompt")
+    source.add_argument("--prompt", help="Topic or detailed description for the avatar video")
+    source.add_argument("--prompt-file", type=Path, help="Text file containing the video description")
+    parser.add_argument(
+        "--expand",
+        action="store_true",
+        help="Use GPT-6 Luna to expand a brief topic into a detailed description first",
+    )
+    actions_group = parser.add_mutually_exclusive_group()
+    actions_group.add_argument("--actions", help="Blackboard pointing actions (auto-suggested if omitted)")
+    actions_group.add_argument("--actions-file", type=Path, help="Text file containing blackboard actions")
+    parser.add_argument(
+        "--max-seconds",
+        type=int,
+        help="Override HEYGEN_MAX_SECONDS speech budget",
+    )
     parser.add_argument(
         "--out",
         type=Path,
@@ -26,19 +40,35 @@ def main() -> int:
     )
     args = parser.parse_args()
     settings = Settings.from_env()
-    prompt = args.prompt if args.prompt is not None else args.prompt_file.read_text()
+    max_seconds = args.max_seconds if args.max_seconds is not None else settings.max_seconds
+    description = args.prompt if args.prompt is not None else args.prompt_file.read_text()
+    actions_text = None
+    if args.actions is not None:
+        actions_text = args.actions
+    elif args.actions_file is not None:
+        actions_text = args.actions_file.read_text()
+
+    prompter = FrontierPrompter(
+        api_key=settings.openai_api_key,
+        model=settings.openai_model,
+        reasoning_effort=settings.openai_reasoning_effort,
+    )
     try:
-        identifier = get_identifier(
-            model_name=settings.bert_model,
-            device=settings.bert_device,
-            action_threshold=settings.action_threshold,
-            object_threshold=settings.object_threshold,
+        if args.expand:
+            expanded = prompter.expand_description(description)
+            description = expanded["description"]
+        if not actions_text:
+            suggested = prompter.suggest_actions(description)
+            actions_text = suggested["actions_text"]
+        review = prompter.build_video_prompt(
+            description,
+            actions_text,
+            max_seconds=max_seconds,
         )
-        review = identifier.analyze(prompt)
     except PromptRejected as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    except (RuntimeError, ValueError) as exc:
+    except (OpenAIPromptError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
@@ -47,21 +77,14 @@ def main() -> int:
     destination.write_text(json.dumps(review, indent=2) + "\n")
 
     print(f"Model: {review['model']}")
-    print(f"Tokens: {len(review['tokens'])}")
-    if review["actions"]:
-        print("Actions: " + ", ".join(f"{item['label']} ({item['score']})" for item in review["actions"]))
-    else:
-        print("Actions: none")
-    if review["objects"]:
-        print("Objects: " + ", ".join(item["label"] for item in review["objects"]))
-    if review["overlay_text"]:
-        print("Overlay after render: " + ", ".join(review["overlay_text"]))
-    if review["direction_notes"]:
-        print("Direction notes:")
-        for note in review["direction_notes"]:
-            print(f"  - {note}")
-    print("\nSpoken script:\n")
-    print(review["script_text"])
+    print(f"Title: {review['title']}")
+    print(f"\nVideo prompt:\n{review['video_prompt']}")
+    print("\nBlackboard steps:")
+    for step in review["steps"]:
+        print(f"  - {step['board']}")
+        print(f"    Speech: {step['speech']}")
+        print(f"    Motion: {step['motion']}")
+    print(f"\nSpoken script:\n{review['script_text']}")
     print(f"\nSaved {destination}")
     print(review["limitations"][0])
     return 0

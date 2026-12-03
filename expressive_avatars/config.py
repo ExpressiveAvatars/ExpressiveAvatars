@@ -15,6 +15,8 @@ SAMPLE_VOICE_ID = "6c5a16cb1ce6469a85b80798be89d95c"
 DEFAULT_ENGINE = "avatar_iv"
 DEFAULT_MAX_SECONDS = 10
 DEFAULT_BACKGROUND = "#f7f4ee"
+DEFAULT_OPENAI_MODEL = "gpt-6-luna"
+DEFAULT_OPENAI_REASONING_EFFORT = "low"
 
 try:
     from dotenv import load_dotenv
@@ -53,10 +55,9 @@ class Settings:
     resolution: str
     poll_seconds: int
     timeout_seconds: int
-    bert_model: str
-    action_threshold: float
-    object_threshold: float
-    bert_device: str
+    openai_api_key: str
+    openai_model: str
+    openai_reasoning_effort: str
     port: int
     output_dir: Path
 
@@ -78,10 +79,12 @@ class Settings:
             resolution=os.getenv("HEYGEN_RESOLUTION", "1080p").strip() or "1080p",
             poll_seconds=_int("HEYGEN_POLL_SECONDS", 10),
             timeout_seconds=_int("HEYGEN_TIMEOUT_SECONDS", 900),
-            bert_model=os.getenv("BERT_MODEL", "bert-base-uncased").strip() or "bert-base-uncased",
-            action_threshold=_float("BERT_ACTION_THRESHOLD", 0.42),
-            object_threshold=_float("BERT_OBJECT_THRESHOLD", 0.42),
-            bert_device=os.getenv("BERT_DEVICE", "cpu").strip() or "cpu",
+            openai_api_key=os.getenv("OPENAI_API_KEY", "").strip(),
+            openai_model=os.getenv("OPENAI_MODEL", DEFAULT_OPENAI_MODEL).strip() or DEFAULT_OPENAI_MODEL,
+            openai_reasoning_effort=(
+                os.getenv("OPENAI_REASONING_EFFORT", DEFAULT_OPENAI_REASONING_EFFORT).strip()
+                or DEFAULT_OPENAI_REASONING_EFFORT
+            ),
             port=_int("PORT", 5000),
             output_dir=output,
         )
