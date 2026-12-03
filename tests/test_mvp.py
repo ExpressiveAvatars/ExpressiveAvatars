@@ -351,6 +351,7 @@ class WebTests(unittest.TestCase):
             bert_device="cpu",
             port=5000,
             output_dir=directory,
+            chalk_mode="off",
         )
 
     def test_refine_and_generate_round_trip(self) -> None:

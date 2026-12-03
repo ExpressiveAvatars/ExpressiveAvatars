@@ -11,8 +11,8 @@ from pathlib import Path
 from flask import Flask, abort, jsonify, render_template, request, send_from_directory
 
 from expressive_avatars.bert_prompt import PromptRejected, get_identifier
-from expressive_avatars.chalk import assemble_chalk_lesson
-from expressive_avatars.composite import CompositeError, assemble_lesson
+from expressive_avatars.writing import assembler_for, stage_steps
+from expressive_avatars.composite import CompositeError
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
 from expressive_avatars.scripting import ensure_allowed, lesson_steps, video_title
@@ -89,6 +89,7 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
             return jsonify({"error": str(exc)}), 400
 
         steps, clipped = lesson_steps(script, settings.max_seconds)
+        stage_steps(steps, settings.chalk_mode)
         if not steps:
             return jsonify({"error": "The script has no text to put on the blackboard."}), 400
         script = " ".join(step["speech"] for step in steps)
@@ -230,8 +231,8 @@ def _lesson_status(settings: Settings, client, job: dict, assembler) -> dict:
 
 
 def _default_assembler(settings: Settings):
-    """Chalk writing unless CHALK_WRITING=off, which restores the MVP's static board."""
-    return assemble_chalk_lesson if settings.chalk_writing else assemble_lesson
+    """The avatar writes unless CHALK_WRITING says reveal or off (the MVP's static board)."""
+    return assembler_for(settings.chalk_mode)
 
 
 def _job_path(output_dir: Path, job_id: str) -> Path:

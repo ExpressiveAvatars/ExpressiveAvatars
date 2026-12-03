@@ -26,8 +26,9 @@ from expressive_avatars.chalk import (
     writing_schedule,
 )
 from expressive_avatars.composite import assemble_lesson
-from expressive_avatars.config import SAMPLE_AVATAR_ID, SAMPLE_VOICE_ID, Settings
+from expressive_avatars.config import SAMPLE_AVATAR_ID, SAMPLE_VOICE_ID, Settings, _chalk_mode
 from expressive_avatars.web import _default_assembler
+from expressive_avatars.writing import assemble_written_lesson
 
 UP = (0.43, 0.42)
 DOWN = (0.43, 0.85)
@@ -118,10 +119,11 @@ class LayoutTests(unittest.TestCase):
         bottoms = []
         for board in boards:
             self.assertTrue(board.units)
-            for x0, y0, x1, y1 in (unit.box for unit in board.units):
-                self.assertGreaterEqual(x0, bounds[0] - 1)
-                self.assertLessEqual(x1, bounds[1] + 4)
-                self.assertLessEqual(y1, HEIGHT)
+            # The chalk itself stays in the column (character boxes are padded for overhangs).
+            x0, y0, x1, y1 = board.layer.getbbox()
+            self.assertGreaterEqual(x0, bounds[0] - 4)
+            self.assertLessEqual(x1, bounds[1] + 8)
+            self.assertLessEqual(y1, HEIGHT)
             bottoms.append(max(unit.box[3] for unit in board.units))
         self.assertEqual(bottoms, sorted(bottoms))
 
@@ -215,7 +217,7 @@ class LessonTests(unittest.TestCase):
 
 
 class SettingTests(unittest.TestCase):
-    def test_chalk_is_the_default_and_can_be_turned_off(self) -> None:
+    def test_arm_is_the_default_and_modes_switch_the_compositor(self) -> None:
         settings = Settings(
             api_key="",
             avatar_id=SAMPLE_AVATAR_ID,
@@ -235,8 +237,16 @@ class SettingTests(unittest.TestCase):
             port=5000,
             output_dir=Path("."),
         )
-        self.assertIs(_default_assembler(settings), assemble_chalk_lesson)
-        self.assertIs(_default_assembler(replace(settings, chalk_writing=False)), assemble_lesson)
+        self.assertIs(_default_assembler(settings), assemble_written_lesson)
+        self.assertIs(_default_assembler(replace(settings, chalk_mode="reveal")), assemble_chalk_lesson)
+        self.assertIs(_default_assembler(replace(settings, chalk_mode="off")), assemble_lesson)
+
+    def test_mode_names(self) -> None:
+        self.assertEqual(_chalk_mode("on"), "arm")
+        self.assertEqual(_chalk_mode("Reveal"), "reveal")
+        self.assertEqual(_chalk_mode("false"), "off")
+        with self.assertRaises(ValueError):
+            _chalk_mode("sideways")
 
 
 if __name__ == "__main__":

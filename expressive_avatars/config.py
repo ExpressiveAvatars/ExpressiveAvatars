@@ -40,6 +40,20 @@ def _int(name: str, default: int) -> int:
     return int(raw)
 
 
+CHALK_MODES = ("arm", "reveal", "off")
+
+
+def _chalk_mode(raw: str) -> str:
+    value = (raw or "").strip().lower()
+    if value in {"", "on", "1", "true", "yes"}:
+        return "arm"
+    if value in {"0", "false", "no"}:
+        return "off"
+    if value not in CHALK_MODES:
+        raise ValueError(f"CHALK_WRITING must be one of {', '.join(CHALK_MODES)}, not {raw!r}.")
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     api_key: str
@@ -59,7 +73,8 @@ class Settings:
     bert_device: str
     port: int
     output_dir: Path
-    chalk_writing: bool = True
+    # arm: the avatar writes with a drawn arm. reveal: text appears as it points. off: the MVP's static board.
+    chalk_mode: str = "arm"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -85,5 +100,5 @@ class Settings:
             bert_device=os.getenv("BERT_DEVICE", "cpu").strip() or "cpu",
             port=_int("PORT", 5000),
             output_dir=output,
-            chalk_writing=os.getenv("CHALK_WRITING", "on").strip().lower() not in {"off", "0", "false", "no"},
+            chalk_mode=_chalk_mode(os.getenv("CHALK_WRITING", "arm")),
         )

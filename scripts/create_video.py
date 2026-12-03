@@ -10,10 +10,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from expressive_avatars.chalk import assemble_chalk_lesson
-from expressive_avatars.composite import CompositeError, assemble_lesson
+from expressive_avatars.composite import CompositeError
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
+from expressive_avatars.writing import assembler_for, stage_steps
 from expressive_avatars.scripting import PromptRejected, ensure_allowed, lesson_steps, video_title
 
 
@@ -46,6 +46,7 @@ def main() -> int:
         return 2
 
     steps, clipped = lesson_steps(script, settings.max_seconds)
+    stage_steps(steps, settings.chalk_mode)
     if not steps:
         print("The script has no text to put on the blackboard.", file=sys.stderr)
         return 1
@@ -109,8 +110,7 @@ def main() -> int:
             client.download(finished["video_url"], path)
             paths.append(path)
         destination = settings.output_dir / "lesson.mp4"
-        assembler = assemble_chalk_lesson if settings.chalk_writing else assemble_lesson
-        assembler(paths, steps, destination)
+        assembler_for(settings.chalk_mode)(paths, steps, destination)
     except (HeyGenError, CompositeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

@@ -63,8 +63,8 @@ STEP_GAP = 46
 # Fonts tried in order. CHALK_FONT in the environment wins. The rest are common
 # handwriting faces, then matplotlib's bundled DejaVu Sans, which is always there.
 _FONT_CANDIDATES = (
-    "/System/Library/Fonts/Supplemental/Chalkduster.ttf",
     "/System/Library/Fonts/Supplemental/ChalkboardSE.ttc",
+    "/System/Library/Fonts/Supplemental/Chalkduster.ttf",
     "C:/Windows/Fonts/segoepr.ttf",
     "C:/Windows/Fonts/Inkfree.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -85,6 +85,31 @@ class HandTrack:
     samples: list[tuple[float, tuple[float, float] | None]] = field(default_factory=list)
     body: tuple[float, float, float, float] | None = None
     sample_seconds: float = 1.0 / TRACK_FPS
+    # Body pose landmarks per sample (MediaPipe index -> normalized x, y), when found.
+    poses: list[tuple[float, dict[int, tuple[float, float]] | None]] = field(default_factory=list)
+
+    def found_poses(self) -> list[tuple[float, dict[int, tuple[float, float]]]]:
+        return [(time, pose) for time, pose in self.poses if pose]
+
+    def median_pose(self) -> dict[int, tuple[float, float]] | None:
+        found = [pose for _, pose in self.found_poses()]
+        if len(found) < max(1, len(self.poses) // 3):
+            return None
+        keys = set.intersection(*(set(pose) for pose in found))
+        return {key: (median(pose[key][0] for pose in found), median(pose[key][1] for pose in found)) for key in keys}
+
+    def landmark_at(self, index: int, t: float) -> tuple[float, float] | None:
+        """One landmark at time t, interpolated between samples and lightly smoothed."""
+        found = [(time, pose[index]) for time, pose in self.found_poses() if index in pose]
+        if not found:
+            return None
+        window = [(time, point) for time, point in found if abs(time - t) <= 0.3] or [min(found, key=lambda item: abs(item[0] - t))]
+        weights = [1.0 / (0.05 + abs(time - t)) for time, _ in window]
+        total = sum(weights)
+        return (
+            sum(w * point[0] for w, (_, point) in zip(weights, window)) / total,
+            sum(w * point[1] for w, (_, point) in zip(weights, window)) / total,
+        )
 
     def tips(self) -> list[tuple[float, float]]:
         return [tip for _, tip in self.samples if tip is not None]
@@ -129,20 +154,30 @@ def track_hand(video_path: Path, work: Path | None = None) -> HandTrack | None:
     except (OSError, RuntimeError, ImportError):
         landmarker = None
     try:
+        from expressive_avatars.arm import landmarks_from, pose_landmarker
+
+        poser = pose_landmarker()
+    except (OSError, RuntimeError, ImportError):
+        poser = None
+    try:
         import mediapipe as mp
     except ImportError:
-        landmarker = None
+        landmarker = poser = None
     try:
         for index, frame in enumerate(frames):
             tip = None
+            image = mp.Image.create_from_file(str(frame)) if (landmarker or poser) else None
             if landmarker is not None:
-                found = _hand_tips(landmarker.detect(mp.Image.create_from_file(str(frame))))
+                found = _hand_tips(landmarker.detect(image))
                 if found:
                     tip = min(found, key=lambda point: point[1])
             track.samples.append((index / TRACK_FPS, tip))
+            track.poses.append((index / TRACK_FPS, landmarks_from(poser.detect(image)) if poser else None))
     finally:
         if landmarker is not None:
             landmarker.close()
+        if poser is not None:
+            poser.close()
     return track
 
 
@@ -212,6 +247,8 @@ class Unit:
 
     box: tuple[int, int, int, int]
     weight: float
+    # This piece's own ink, the size of box, for tracing pen strokes. None for spaces.
+    mask: Image.Image | None = None
 
 
 @dataclass
@@ -329,12 +366,24 @@ def column_bounds(tracks: list[HandTrack | None]) -> tuple[int, int]:
     return max(MARGIN, left), min(WIDTH - MARGIN, right)
 
 
-def layout_steps(steps: list[dict], bounds: tuple[int, int], *, seed: int = 7) -> list[StepBoard]:
-    """Chalk layers for every step, stacked in one column, shrinking the text until it fits."""
+def layout_steps(
+    steps: list[dict],
+    bounds: tuple[int, int],
+    *,
+    seed: int = 7,
+    top: int = TOP,
+    bottom: int = HEIGHT - MARGIN,
+    short_heading: bool = False,
+) -> list[StepBoard]:
+    """Chalk layers for every step, stacked in one column, shrinking the text until it fits.
+
+    top and bottom limit the column vertically (the arm's reach). short_heading writes
+    "1." instead of "Step 1", which is quicker to write by hand.
+    """
     scale = 1.0
     while True:
-        boards, bottom = _layout_at(steps, bounds, scale, seed)
-        if bottom <= HEIGHT - MARGIN or scale < 0.45:
+        boards, end = _layout_at(steps, bounds, scale, seed, top, short_heading)
+        if end <= bottom or scale < 0.4:
             break
         scale *= 0.88
     if (bounds[0] + bounds[1]) / 2 < WIDTH / 2:
@@ -349,7 +398,7 @@ def layout_steps(steps: list[dict], bounds: tuple[int, int], *, seed: int = 7) -
 def _shifted(board: StepBoard, dx: int) -> StepBoard:
     layer = Image.new("RGBA", board.layer.size, (0, 0, 0, 0))
     layer.alpha_composite(board.layer.crop((0, 0, WIDTH - dx, HEIGHT)), (dx, 0))
-    units = [Unit((x0 + dx, y0, x1 + dx, y1), unit.weight) for unit in board.units for x0, y0, x1, y1 in [unit.box]]
+    units = [Unit((x0 + dx, y0, x1 + dx, y1), unit.weight, unit.mask) for unit in board.units for x0, y0, x1, y1 in [unit.box]]
     return StepBoard(board.index, layer, units)
 
 
@@ -368,22 +417,28 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> list[str]:
     return lines
 
 
-def _layout_at(steps: list[dict], bounds: tuple[int, int], scale: float, seed: int) -> tuple[list[StepBoard], int]:
+def _layout_at(
+    steps: list[dict], bounds: tuple[int, int], scale: float, seed: int, top: int, short_heading: bool
+) -> tuple[list[StepBoard], int]:
     left, right = bounds
     width = right - left
     heading_font = chalk_font(max(18, int(46 * scale)))
     body_font = chalk_font(max(18, int(58 * scale)))
     equation_size = max(18, int(86 * scale))
     rng = random.Random(seed)
-    top = TOP
     boards = []
     for step in steps:
         layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
         draw = ImageDraw.Draw(layer)
         units: list[Unit] = []
         words, equations = split_equations(step.get("text") or "")
-        lines: list[tuple[str, object, tuple[int, int, int]]] = [(f"Step {step.get('index', len(boards) + 1)}", heading_font, HEADING_CHALK)]
-        lines += [(line, body_font, CHALK) for line in _wrap(draw, words, body_font, width)]
+        number = step.get("index", len(boards) + 1)
+        if short_heading:
+            # "1. Momentum" on one line: quicker to write, and it leaves more room.
+            lines = [(line, body_font, CHALK) for line in _wrap(draw, f"{number}. {words}".strip(), body_font, width)]
+        else:
+            lines = [(f"Step {number}", heading_font, HEADING_CHALK)]
+            lines += [(line, body_font, CHALK) for line in _wrap(draw, words, body_font, width)]
         for text, font, color in lines:
             line_height = _line_height(font)
             _write_line(draw, units, text, font, color, (left, top), line_height, rng)
@@ -400,7 +455,9 @@ def _layout_at(steps: list[dict], bounds: tuple[int, int], scale: float, seed: i
                 image = image.resize((max(1, int(image.width * ratio)), max(1, int(image.height * ratio))))
             x = left + 30
             layer.alpha_composite(image, (x, top + 6))
-            units.append(Unit((x, top, x + image.width, top + image.height + 12), image.width * 0.8))
+            ink = Image.new("L", (image.width, image.height + 12), 0)
+            ink.paste(image.getchannel("A"), (0, 6))
+            units.append(Unit((x, top, x + image.width, top + image.height + 12), image.width * 0.8, ink))
             top += image.height + int(22 * scale)
         boards.append(StepBoard(step.get("index", len(boards) + 1), _chalky(layer, seed + len(boards)), units))
         top += int(STEP_GAP * scale)
@@ -419,13 +476,20 @@ def _write_line(draw, units: list[Unit], text: str, font, color, origin: tuple[i
     for index, char in enumerate(text):
         advance = draw.textlength(text[: index + 1], font=font) - draw.textlength(text[:index], font=font)
         x = x0 + offset
+        box = (int(x), y0 - 6, int(x + advance) + 2, y0 + line_height + 6)
+        mask = None
         if char.strip():
             wobble = rng.uniform(-1.5, 1.5)
             draw.text((x, y0 + wobble), char, font=font, fill=color + (255,))
             weight = max(advance, 4.0)
+            # Wide enough for glyphs that overhang their advance (italics, chalk flourishes).
+            pad = int(advance * 0.5) + 6
+            box = (box[0] - pad, box[1], box[2] + pad, box[3])
+            mask = Image.new("L", (box[2] - box[0], box[3] - box[1]), 0)
+            ImageDraw.Draw(mask).text((x - box[0], y0 + wobble - box[1]), char, font=font, fill=255)
         else:
             weight = advance * 0.4
-        units.append(Unit((int(x), y0 - 6, int(x + advance) + 2, y0 + line_height + 6), weight))
+        units.append(Unit(box, weight, mask))
         offset += advance
 
 
