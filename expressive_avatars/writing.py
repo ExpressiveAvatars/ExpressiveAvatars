@@ -14,10 +14,12 @@ first stroke, writes, and lowers again. The avatar is asked to keep its arms sti
 
 from __future__ import annotations
 
+import os
 import random
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Callable
@@ -73,8 +75,14 @@ def key_plate(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return rgb, alpha
 
 
-def choose_side(tracks: list[HandTrack | None]) -> str:
-    """Write on the side of the frame with more open board."""
+def choose_side(tracks: list[HandTrack | None], setting: str | None = None) -> str:
+    """WRITING_SIDE (left, right or auto). auto writes on the side of the frame with more open board.
+
+    left is the default: the sample avatar, Dante, holds a bag in the hand on the right of the frame.
+    """
+    setting = (setting if setting is not None else os.getenv("WRITING_SIDE", "left")).strip().lower()
+    if setting in {"left", "right"}:
+        return setting
     bodies = [track.body for track in tracks if track and track.body]
     if not bodies:
         return "left"
@@ -82,9 +90,9 @@ def choose_side(tracks: list[HandTrack | None]) -> str:
     return "left" if center >= 0.5 else "right"
 
 
-def first_frame(plate: Path) -> np.ndarray:
+def first_frame(plate: Path, seconds: float = 0.0) -> np.ndarray:
     result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(plate), "-frames:v", "1", "-vf", f"scale={WIDTH}:{HEIGHT}",
+        ["ffmpeg", "-v", "error", "-ss", f"{seconds:.3f}", "-i", str(plate), "-frames:v", "1", "-vf", f"scale={WIDTH}:{HEIGHT}",
          "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
         capture_output=True,
         check=False,
@@ -94,17 +102,177 @@ def first_frame(plate: Path) -> np.ndarray:
     return np.frombuffer(result.stdout[: WIDTH * HEIGHT * 3], dtype=np.uint8).reshape(HEIGHT, WIDTH, 3)
 
 
+@dataclass
+class StillBody:
+    """One calm frame of the avatar below the collar, with the board-side arm removed.
+
+    HeyGen gestures even when asked not to. Every frame keeps HeyGen's live head and
+    neck (and so its lip sync), and takes everything below the seam from this frame,
+    moved to follow the body's sway. The drawn arm is then the only arm that moves.
+    """
+
+    rgb: np.ndarray
+    alpha: np.ndarray
+    mid: np.ndarray  # shoulder midpoint in this frame
+    seam: float  # y where the live head blends into the still body
+    feather: float
+    time: float
+    pose: dict | None = None
+
+
+# Seam height above the shoulder line, as a share of shoulder width, and the blend's half-height.
+SEAM_ABOVE = 0.26
+SEAM_FEATHER = 0.11
+
+
+def calm_time(track: HandTrack | None) -> float:
+    """The sampled moment with both wrists lowest: the arms at rest."""
+    if track is None or not track.found_poses():
+        return 0.0
+    best, score = 0.0, -1.0
+    for time, pose in track.found_poses():
+        wrists = [pose[index][1] for index in LANDMARKS["wrist"] if index in pose]
+        if len(wrists) == 2 and sum(wrists) > score + 0.01:
+            best, score = time, sum(wrists)
+    return best
+
+
+def _midpoint(pose: dict[int, tuple[float, float]]) -> np.ndarray:
+    a, b = (np.array(pose[index][:2]) * (WIDTH, HEIGHT) for index in LANDMARKS["shoulder"])
+    return (a + b) / 2
+
+
+def make_still(frame: np.ndarray, pose: dict[int, tuple[float, float]], rig: ArmRig, time: float) -> StillBody:
+    """Key the calm frame and remove the board-side arm: cleared where it hangs off the body, filled in where it crosses it."""
+    import cv2
+
+    rgb, alpha = key_plate(frame)
+    pick = 0 if rig.side == "left" else 1
+    other = np.array(pose[LANDMARKS["shoulder"][1 - pick]][:2]) * (WIDTH, HEIGHT)
+    hip = np.array(pose.get(LANDMARKS["hip"][pick], (rig.shoulder[0] / WIDTH, 1.0))[:2]) * (WIDTH, HEIGHT)
+    mid = _midpoint(pose)
+    span = float(np.linalg.norm(other - rig.shoulder))
+    if rig.behind:
+        # The board-side arm is already hidden behind the body: nothing to remove.
+        return StillBody(rgb, alpha, mid, float(mid[1] - SEAM_ABOVE * span), max(6.0, SEAM_FEATHER * span), time, pose)
+    arm = erase_mask(rig, rig.shoulder, (HEIGHT, WIDTH)) > 0.5
+    # The body's edge under the arm: from just inside the shoulder down to the hip.
+    inward = (other - rig.shoulder) / (np.linalg.norm(other - rig.shoulder) or 1.0)
+    a = rig.shoulder + inward * rig.radius * 0.35
+    b = hip
+    ys, xs = np.mgrid[0:HEIGHT, 0:WIDTH]
+    cross = (b[0] - a[0]) * (ys - a[1]) - (b[1] - a[1]) * (xs - a[0])
+    other_side = (b[0] - a[0]) * (other[1] - a[1]) - (b[1] - a[1]) * (other[0] - a[0])
+    outside = arm & (np.sign(cross) != np.sign(other_side))
+    inside = arm & ~outside & (alpha > 0.5)
+    soft = cv2.GaussianBlur(outside.astype(np.float32), (0, 0), 1.5)
+    alpha = alpha * (1 - soft)
+    if inside.any():
+        filled = cv2.inpaint(np.clip(rgb, 0, 255).astype(np.uint8), inside.astype(np.uint8) * 255, 9, cv2.INPAINT_TELEA)
+        rgb = np.where(inside[..., None], filled.astype(np.float32), rgb)
+    return StillBody(rgb, alpha, mid, float(mid[1] - SEAM_ABOVE * span), max(6.0, SEAM_FEATHER * span), time, pose)
+
+
+def _mid_at(track: HandTrack | None, t: float, fallback: np.ndarray) -> np.ndarray:
+    if track is None:
+        return fallback
+    points = [track.landmark_at(index, t) for index in LANDMARKS["shoulder"]]
+    if None in points:
+        return fallback
+    return (np.array(points[0]) + np.array(points[1])) / 2 * (WIDTH, HEIGHT)
+
+
+# Where the live frame differs from the calm frame by more than this (0-255), it is a gesture.
+GESTURE_DIFFERENCE = 30.0
+GESTURE_GROW = 26
+
+
+def gesture_zone(track: HandTrack | None, still: StillBody, t: float, radius: float) -> np.ndarray | None:
+    """Quarter-size mask around both forearms and hands at time t, where they have moved from the calm pose.
+
+    Only these areas may be replaced, so the collar, neck and the rest of the torso always stay live.
+    """
+    import cv2
+
+    if track is None:
+        return None
+    small = np.zeros((HEIGHT // 4, WIDTH // 4), dtype=np.uint8)
+    calm = still.pose
+    drawn = False
+    for elbow, wrist, index in ((14, 16, 20), (13, 15, 19)):
+        points = [track.landmark_at(i, t) for i in (elbow, wrist, index)]
+        if None in points:
+            continue
+        e, w, k = (np.array(p[:2]) * (WIDTH, HEIGHT) for p in points)
+        if calm and wrist in calm:
+            rest = np.array(calm[wrist][:2]) * (WIDTH, HEIGHT)
+            if np.linalg.norm(w - rest) < radius * 0.8:
+                continue
+        tip = w + (k - w) * 1.8
+        line = np.array([e, w, tip]) / 4
+        cv2.polylines(small, [np.round(line).astype(np.int32)], False, 1, max(2, int(radius * 3.4 / 4)))
+        cv2.circle(small, tuple(np.round(tip / 4).astype(int)), max(2, int(radius * 2.2 / 4)), 1, -1)
+        drawn = True
+    return small if drawn else None
+
+
+def blend_still(
+    live_rgb: np.ndarray, live_alpha: np.ndarray, still: StillBody, shift: np.ndarray, zone: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """The live frame, except where a gesture changed it below the collar: there, the calm frame (moved by shift).
+
+    zone (quarter size) limits the replacement to the moving forearms and hands, so small
+    movements of the torso stay live and there is no visible seam.
+    """
+    import cv2
+
+    if abs(shift[0]) > 0.4 or abs(shift[1]) > 0.4:
+        matrix = np.array([[1, 0, shift[0]], [0, 1, shift[1]]], dtype=np.float64)
+        body_rgb = cv2.warpAffine(still.rgb, matrix, (WIDTH, HEIGHT), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        body_alpha = cv2.warpAffine(still.alpha, matrix, (WIDTH, HEIGHT), flags=cv2.INTER_LINEAR, borderValue=0)
+    else:
+        body_rgb, body_alpha = still.rgb, still.alpha
+    small = (WIDTH // 4, HEIGHT // 4)
+    live_small = cv2.resize(np.dstack([live_rgb * live_alpha[..., None], live_alpha * 255]), small, interpolation=cv2.INTER_AREA)
+    body_small = cv2.resize(np.dstack([body_rgb * body_alpha[..., None], body_alpha * 255]), small, interpolation=cv2.INTER_AREA)
+    difference = cv2.GaussianBlur(np.abs(live_small - body_small).max(axis=2), (0, 0), 1.5)
+    gesture = (difference > GESTURE_DIFFERENCE).astype(np.uint8)
+    if zone is None:
+        return live_rgb, live_alpha
+    gesture &= zone
+    grow = max(1, GESTURE_GROW // 4)
+    gesture = cv2.dilate(gesture, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * grow + 1, 2 * grow + 1)))
+    weight = cv2.GaussianBlur(gesture.astype(np.float32), (0, 0), 2.0)
+    weight = cv2.resize(weight, (WIDTH, HEIGHT), interpolation=cv2.INTER_LINEAR)
+    # Never above the collar: the head and neck are always live.
+    seam = still.seam + shift[1]
+    rows = np.arange(HEIGHT, dtype=np.float32)
+    below = np.clip((rows - seam + still.feather) / (2 * still.feather), 0, 1)[:, None]
+    weight = np.clip(weight, 0, 1) * below
+    return (
+        live_rgb * (1 - weight[..., None]) + body_rgb * weight[..., None],
+        live_alpha * (1 - weight) + body_alpha * weight,
+    )
+
+
 def build_rig(track: HandTrack | None, plate: Path, side: str) -> ArmRig:
-    """Cut the arm from the plate when the pose is known, otherwise draw one from the silhouette."""
-    frame = first_frame(plate)
-    pose = track.median_pose() if track else None
+    """Cut the arm from the plate's calmest frame when the pose is known, otherwise draw one from the silhouette."""
+    rig, _ = build_rig_and_still(track, plate, side)
+    return rig
+
+
+def build_rig_and_still(track: HandTrack | None, plate: Path, side: str) -> tuple[ArmRig, StillBody | None]:
+    time = calm_time(track)
+    frame = first_frame(plate, time)
+    pose = next((pose for when, pose in track.found_poses() if when == time), None) if track else None
     pick = 0 if side == "left" else 1
     needed = {LANDMARKS[name][pick] for name in ("shoulder", "elbow", "wrist", "index")} | {LANDMARKS["shoulder"][1 - pick]}
     if pose and needed <= set(pose):
         _, alpha = key_plate(frame)
-        return rig_from_pose(pose, side, frame, alpha)
+        rig = rig_from_pose(pose, side, frame, alpha)
+        return rig, make_still(frame, pose, rig, time)
     body = track.body if track and track.body else DEFAULT_BODY
-    return rig_from_body(body, side, frame)
+    return rig_from_body(body, side, frame), None
 
 
 def writing_region(rig: ArmRig, body: tuple[float, float, float, float] | None) -> tuple[int, int, int, int]:
@@ -148,6 +316,7 @@ def render_written_step(
     track: HandTrack | None,
     rig: ArmRig,
     dest: Path,
+    still: StillBody | None = None,
 ) -> dict:
     """Encode one step: the avatar writes board's text with the drawn arm. base is the board so far."""
     rate, duration = probe(plate)
@@ -175,7 +344,6 @@ def render_written_step(
     first = np.array(plan.segments[0].points[0]) if plan.segments else None
     last = np.array(plan.segments[-1].points[-1]) if plan.segments else None
     torso_x = rig.shoulder[0] + (ERASE_INSET * rig.radius if rig.side == "left" else -ERASE_INSET * rig.radius)
-    cut_arm = rig.pieces["upper"].image[..., 3].mean() > 0 and bool(track and track.median_pose())
     rng = random.Random(board.index)
     unreachable = 0
     frame_bytes = WIDTH * HEIGHT * 3
@@ -216,10 +384,14 @@ def render_written_step(
                         current[y0:y1, x0:x1] = base[y0:y1, x0:x1] * (1 - a) + layer_rgb[y0:y1, x0:x1] * a
 
                 # The avatar, with its own board-side arm removed.
-                shoulder = _shoulder_at(track, rig, t)
                 rgb, alpha = key_plate(frame)
-                alpha *= 1.0 - erase_mask(rig, shoulder, (HEIGHT, WIDTH), torso_x)
-                out = current * (1 - alpha[..., None]) + rgb * alpha[..., None]
+                if still is not None:
+                    shift = _mid_at(track, t, still.mid) - still.mid
+                    rgb, alpha = blend_still(rgb, alpha, still, shift, gesture_zone(track, still, t, rig.radius))
+                    shoulder = rig.shoulder + shift
+                else:
+                    shoulder = _shoulder_at(track, rig, t)
+                    alpha *= 1.0 - erase_mask(rig, shoulder, (HEIGHT, WIDTH), torso_x)
 
                 # The drawn arm, chalk on the pen.
                 rest = rig.rest_target(shoulder)
@@ -237,7 +409,13 @@ def render_written_step(
                 if pen_down and np.linalg.norm(joints["chalk"] - target) > 3:
                     unreachable += 1
                 drawn = render_arm(rig, joints, (HEIGHT, WIDTH))
-                if drawn is not None:
+                board_now = current
+                if drawn is not None and rig.behind:
+                    # The far arm: drawn on the board, behind the avatar.
+                    board_now = current.copy()
+                    _composite_arm(board_now, np.zeros_like(alpha), *drawn)
+                out = board_now * (1 - alpha[..., None]) + rgb * alpha[..., None]
+                if drawn is not None and not rig.behind:
                     _composite_arm(out, alpha, *drawn)
                 if pen_down:
                     _dust(out, joints["chalk"], rng)
@@ -261,7 +439,9 @@ def render_written_step(
     return {
         "writing_seconds": round(plan.end - plan.start, 2) if plan.segments else 0.0,
         "strokes": sum(1 for segment in plan.segments if segment.drawing),
-        "arm": "cut from the plate" if cut_arm else "drawn from sampled colors",
+        "arm": "cut from the plate" if rig.cut else "drawn from sampled colors",
+        "still_body": still is not None,
+        "arm_behind_body": rig.behind,
         "unreachable_frames": unreachable,
     }
 
@@ -310,7 +490,8 @@ def assemble_written_lesson(
     pairs = list(zip(plates, steps))
     tracks = [track_at(plate, folder) for plate, _ in pairs]
     side = choose_side(tracks)
-    rigs = [build_rig(track, plate, side) for (plate, _), track in zip(pairs, tracks)]
+    built = [build_rig_and_still(track, plate, side) for (plate, _), track in zip(pairs, tracks)]
+    rigs = [rig for rig, _ in built]
     body = next((track.body for track in tracks if track and track.body), None)
     left, right, top, bottom = writing_region(rigs[0], body)
     boards = layout_steps([step for _, step in pairs], (left, right), top=top, bottom=bottom, short_heading=True)
@@ -319,7 +500,7 @@ def assemble_written_lesson(
     placed: list[dict] = []
     for index, ((plate, step), board, track, rig) in enumerate(zip(pairs, boards, tracks, rigs)):
         clip = folder / f"written-{index}.mp4"
-        report = render_written_step(plate, base, board, track, rig, clip)
+        report = render_written_step(plate, base, board, track, rig, clip, built[index][1])
         clips.append(clip)
         placed.append({"index": step.get("index", index + 1), **report})
         layer = np.asarray(board.layer, dtype=np.float32)

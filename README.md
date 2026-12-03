@@ -8,14 +8,16 @@ The current product is a local review tool. It uses Dante, a public HeyGen photo
 
 On this branch the avatar writes the lesson on the board with its own arm:
 
-- **The arm is taken over.** HeyGen is asked to keep the avatar's arms still. A pose tracker finds the board-side shoulder, elbow, wrist and hand, and that arm is cut out of the footage in three pieces, so the sleeve and skin are the avatar's own pixels. The original arm is erased (the board shows through) except at the shoulder, which stays so the new arm grows out of it.
+- **The arm is taken over.** A pose tracker finds the board-side shoulder, elbow, wrist and hand, and that arm is cut out of the footage in three pieces, so the sleeve and skin are the avatar's own pixels. The original arm is erased (the board shows through, and where it crossed the body the body is filled in) except at the shoulder, which stays so the new arm grows out of it.
+- **Turned avatars.** When the board-side arm is hidden behind the body, as with Dante, who stands turned with a bag in his other hand, the visible arm is borrowed and mirrored (minus the bag), and drawn behind the body, so it comes out from behind the shoulder to write.
+- **HeyGen's gestures are held back.** HeyGen gestures even when asked not to. The head, neck and torso stay live (so the lip sync does too), but wherever a forearm or hand moves away from the calmest frame of the plate, that calm frame is shown instead. The drawn arm is then the only arm that moves.
 - **The hand writes.** Every character is traced into pen strokes in a natural order. Each frame, the arm is posed with two-joint inverse kinematics so a stick of chalk at the fingertips sits on the pen, and chalk appears only where the pen has been, with a little dust. The pen lifts between strokes, and the arm rests where the original arm was, raises to the first stroke, writes, and lowers again.
 - **Placed within reach.** The lines go in one column beside the body, inside the arm's reach, as "1. Momentum". Earlier steps stay on the board, and the text shrinks to fit.
 - **Typeset equations.** Equations in a step (`p = mv`, `E = mc^2`, `F = m*a`, `KE = (1/2)*m*v^2`) are written as typeset math on their own line.
 
 All of it happens after the HeyGen render, so it adds no render cost. When no pose is found, a stand-in arm is drawn in colors sampled from the plate.
 
-`CHALK_WRITING` picks the mode: `arm` (default) as above, `reveal` for text that appears while the avatar's own hand is raised (no drawn arm), or `off` for the MVP's static board.
+`WRITING_SIDE` picks which side of the frame the avatar writes on: `left` (default, Dante's free hand), `right`, or `auto` (the side with more open board). `CHALK_WRITING` picks the mode: `arm` (default) as above, `reveal` for text that appears while the avatar's own hand is raised (no drawn arm), or `off` for the MVP's static board.
 
 To try it for free, without a HeyGen render:
 
@@ -29,7 +31,7 @@ That builds stand-in green-screen plates (a simple figure with its arms at its s
 python scripts/preview_chalk.py outputs/<plate-1>.mp4 outputs/<plate-2>.mp4 outputs/<plate-3>.mp4 --prompt "Point to step 1 on the blackboard: momentum is p = mv. Then point to step 2: ..."
 ```
 
-Known limits: it has been tuned on stand-in plates, not yet on a real Dante render. The fingers do not curl around the chalk, the drawn arm does not change its lighting as it turns, and with the 10-second speech cap each step is written in about three seconds, faster than a person writes. Raising `HEYGEN_MAX_SECONDS` gives the arm more time.
+Known limits: it has been tuned on one real Dante plate and on stand-in plates. The fingers do not curl around the chalk, the drawn arm does not change its lighting as it turns, and with the 10-second speech cap each step is written in about three seconds, faster than a person writes. Raising `HEYGEN_MAX_SECONDS` gives the arm more time.
 
 ## Requirements
 
@@ -85,6 +87,7 @@ Settings are read from the environment and from `.env`. See `.env.example` for t
 | `BERT_MODEL` | Hugging Face checkpoint. Default `bert-base-uncased` |
 | `BERT_DEVICE` | `cpu`, `cuda`, or `mps` |
 | `CHALK_WRITING` | `arm` (default): the avatar writes with its own arm. `reveal`: text appears while its hand is raised. `off`: the MVP's static board |
+| `WRITING_SIDE` | `left` (default), `right`, or `auto`: the side of the frame the avatar writes on |
 | `CHALK_FONT` | Optional path to a handwriting `.ttf`/`.ttc`. Defaults to Chalkboard SE on macOS, Segoe Print or Ink Free on Windows |
 | `PORT` | Local server port. Default `5000` |
 | `OUTPUT_DIR` | Review JSON and downloaded videos. Default `outputs` |

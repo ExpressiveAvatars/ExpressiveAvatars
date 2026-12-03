@@ -65,7 +65,23 @@ def landmarks_from(result) -> dict[int, tuple[float, float]] | None:
     if not result.pose_landmarks:
         return None
     wanted = {index for pair in LANDMARKS.values() for index in pair}
-    return {index: (point.x, point.y) for index, point in enumerate(result.pose_landmarks[0]) if index in wanted}
+    # (x, y, visibility): visibility is low for a joint hidden behind the body.
+    return {
+        index: (point.x, point.y, float(getattr(point, "visibility", 1.0) or 0.0))
+        for index, point in enumerate(result.pose_landmarks[0])
+        if index in wanted
+    }
+
+
+def visible(pose: dict, index: int) -> float:
+    point = pose.get(index)
+    if point is None:
+        return 0.0
+    return point[2] if len(point) > 2 else 1.0
+
+
+# Below this visibility the board-side elbow or wrist counts as hidden behind the body.
+HIDDEN_BELOW = 0.5
 
 
 # ---------------------------------------------------------------- geometry
@@ -117,6 +133,10 @@ class ArmRig:
     radius: float
     pieces: dict[str, Piece] = field(default_factory=dict)
     sleeve: tuple[int, int, int] = (70, 80, 95)
+    cut: bool = False  # True when the pieces are the avatar's own pixels
+    # True when the board-side arm is hidden behind the body (the avatar is turned): the
+    # drawn arm is the other arm mirrored, and it is composited behind the body.
+    behind: bool = False
     skin: tuple[int, int, int] = (200, 160, 130)
 
     @property
@@ -161,9 +181,13 @@ def rig_from_pose(pose: dict[int, tuple[float, float]], side: str, frame: np.nda
     pick = 0 if side == "left" else 1
 
     def point(name: str) -> np.ndarray:
-        x, y = pose[LANDMARKS[name][pick]]
+        x, y = pose[LANDMARKS[name][pick]][:2]
         return np.array([x * width, y * height])
 
+    hidden = min(visible(pose, LANDMARKS["elbow"][pick]), visible(pose, LANDMARKS["wrist"][pick])) < HIDDEN_BELOW
+    other_arm = all(LANDMARKS[name][1 - pick] in pose for name in ("shoulder", "elbow", "wrist", "index"))
+    if hidden and other_arm:
+        return _mirrored_rig(pose, side, frame, alpha)
     shoulder, elbow, wrist, index = (point(name) for name in ("shoulder", "elbow", "wrist", "index"))
     other = np.array([pose[LANDMARKS["shoulder"][1 - pick]][0] * width, pose[LANDMARKS["shoulder"][1 - pick]][1] * height])
     shoulder_span = float(np.linalg.norm(shoulder - other)) or width * 0.15
@@ -171,7 +195,7 @@ def rig_from_pose(pose: dict[int, tuple[float, float]], side: str, frame: np.nda
     radius = float(np.clip(radius, shoulder_span * 0.07, shoulder_span * 0.22))
     # The pose index landmark is the knuckle; the fingers reach further.
     tip = wrist + (index - wrist) * 1.6
-    rig = ArmRig(side, shoulder, elbow, wrist, tip, radius)
+    rig = ArmRig(side, shoulder, elbow, wrist, tip, radius, cut=True)
     rgba = np.dstack([frame, (alpha * 255).astype(np.uint8)])
     rig.pieces = {
         "upper": cut_piece(rgba, shoulder, elbow, radius),
@@ -181,6 +205,61 @@ def rig_from_pose(pose: dict[int, tuple[float, float]], side: str, frame: np.nda
     rig.sleeve = _mean_color(rig.pieces["upper"])
     rig.skin = _mean_color(rig.pieces["hand"])
     return rig
+
+
+def _mirrored_rig(pose: dict, side: str, frame: np.ndarray, alpha: np.ndarray) -> ArmRig:
+    """The board-side arm is hidden: borrow the visible arm, mirrored, and hang it from behind the body's edge."""
+    height, width = frame.shape[:2]
+    pick = 1 if side == "left" else 0  # the visible arm
+
+    def point(name: str, which: int) -> np.ndarray:
+        x, y = pose[LANDMARKS[name][which]][:2]
+        return np.array([x * width, y * height])
+
+    shoulder_o, elbow_o, wrist_o, index_o = (point(name, pick) for name in ("shoulder", "elbow", "wrist", "index"))
+    near = point("shoulder", 1 - pick)
+    span = float(np.linalg.norm(shoulder_o - near)) or width * 0.15
+    radius = measure_radius(alpha, shoulder_o, elbow_o, away_from=near, fallback=span * 0.15)
+    radius = float(np.clip(radius, span * 0.07, span * 0.22))
+    tip_o = wrist_o + (index_o - wrist_o) * 1.6
+    rgba = np.dstack([frame, (alpha * 255).astype(np.uint8)])
+    # Mirroring the image left-right flips each piece across its bone.
+    pieces = {
+        "upper": cut_piece(rgba, shoulder_o, elbow_o, radius),
+        "fore": cut_piece(rgba, elbow_o, wrist_o, radius * 0.82),
+        "hand": cut_piece(rgba, wrist_o, tip_o, radius * 0.9),
+    }
+    _drop_held_object(pieces["hand"])
+    for piece in pieces.values():
+        piece.image = np.ascontiguousarray(piece.image[::-1])
+    # The hidden shoulder sits just inside the body's edge, at shoulder height.
+    y = int(np.clip((near[1] + shoulder_o[1]) / 2 + radius * 0.4, 0, height - 1))
+    row = np.nonzero(alpha[y] > 0.5)[0]
+    if row.size:
+        edge = row[0] if side == "left" else row[-1]
+        x = edge + (radius * 1.1 if side == "left" else -radius * 1.1)
+    else:
+        x = near[0]
+    shoulder = np.array([float(x), float(y)])
+
+    def mirrored(p: np.ndarray) -> np.ndarray:
+        offset = p - shoulder_o
+        return shoulder + np.array([-offset[0], offset[1]])
+
+    rig = ArmRig(side, shoulder, mirrored(elbow_o), mirrored(wrist_o), mirrored(tip_o), radius, cut=True, behind=True)
+    rig.pieces = pieces
+    rig.sleeve = _mean_color(pieces["upper"])
+    rig.skin = _mean_color(pieces["hand"])
+    return rig
+
+
+def _drop_held_object(piece: Piece) -> None:
+    """Clear near-black, unsaturated pixels from a hand piece: whatever the hand was holding (a bag handle)."""
+    rgb = piece.image[..., :3].astype(np.int16)
+    darkest = rgb.max(axis=2)
+    spread = darkest - rgb.min(axis=2)
+    held = (darkest < 60) & (spread < 22)
+    piece.image[..., 3] = np.where(held, 0, piece.image[..., 3]).astype(np.uint8)
 
 
 def measure_radius(alpha: np.ndarray, a: np.ndarray, b: np.ndarray, away_from: np.ndarray, fallback: float) -> float:

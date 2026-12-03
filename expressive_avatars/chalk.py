@@ -96,7 +96,10 @@ class HandTrack:
         if len(found) < max(1, len(self.poses) // 3):
             return None
         keys = set.intersection(*(set(pose) for pose in found))
-        return {key: (median(pose[key][0] for pose in found), median(pose[key][1] for pose in found)) for key in keys}
+        return {
+            key: tuple(median(pose[key][axis] if axis < len(pose[key]) else 1.0 for pose in found) for axis in range(3))
+            for key in keys
+        }
 
     def landmark_at(self, index: int, t: float) -> tuple[float, float] | None:
         """One landmark at time t, interpolated between samples and lightly smoothed."""
@@ -435,7 +438,9 @@ def _layout_at(
         number = step.get("index", len(boards) + 1)
         if short_heading:
             # "1. Momentum" on one line: quicker to write, and it leaves more room.
-            lines = [(line, body_font, CHALK) for line in _wrap(draw, f"{number}. {words}".strip(), body_font, width)]
+            wrapped = _wrap(draw, words, body_font, width - int(draw.textlength(f"{number}. ", font=body_font)))
+            wrapped = [f"{number}. {wrapped[0]}" if wrapped else f"{number}."] + wrapped[1:]
+            lines = [(line, body_font, CHALK) for line in wrapped]
         else:
             lines = [(f"Step {number}", heading_font, HEADING_CHALK)]
             lines += [(line, body_font, CHALK) for line in _wrap(draw, words, body_font, width)]

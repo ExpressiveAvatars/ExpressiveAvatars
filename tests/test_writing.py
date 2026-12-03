@@ -13,7 +13,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from expressive_avatars.arm import erase_mask, render_arm, rig_from_body, solve_elbow
+from expressive_avatars.arm import Piece, _drop_held_object, erase_mask, render_arm, rig_from_body, rig_from_pose, solve_elbow
+from expressive_avatars.chalk import HandTrack
+from expressive_avatars.writing import StillBody, choose_side, gesture_zone
 from expressive_avatars.strokes import Reveal, plan_strokes, trace
 from expressive_avatars.writing import ARM_MOTION, assemble_written_lesson, key_plate, stage_steps, writing_region
 
@@ -124,6 +126,71 @@ class ArmTests(unittest.TestCase):
         steps = stage_steps([{"motion": "Point"}], "arm")
         self.assertEqual(steps[0]["motion"], ARM_MOTION)
         self.assertEqual(stage_steps([{"motion": "Point"}], "reveal")[0]["motion"], "Point")
+
+
+def _turned_pose(hidden: float) -> dict:
+    """A body turned so the arm on the image's left may be hidden (visibility = hidden)."""
+    return {
+        12: (0.46, 0.35, 0.9), 11: (0.58, 0.34, 0.99),
+        14: (0.45, 0.56, hidden), 13: (0.62, 0.60, 0.99),
+        16: (0.43, 0.72, hidden), 15: (0.60, 0.82, 0.99),
+        20: (0.42, 0.78, hidden), 19: (0.57, 0.89, 0.99),
+        24: (0.49, 0.78, 0.9), 23: (0.57, 0.79, 0.9),
+    }
+
+
+class RealFootageTests(unittest.TestCase):
+    def _frame(self):
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        frame[:] = (0, 255, 0)
+        alpha = np.zeros((1080, 1920), dtype=np.float32)
+        alpha[300:1080, 620:1240] = 1.0
+        frame[300:1080, 620:1240] = (30, 40, 80)
+        return frame, alpha
+
+    def test_hidden_arm_borrows_the_visible_one_behind_the_body(self) -> None:
+        frame, alpha = self._frame()
+        rig = rig_from_pose(_turned_pose(hidden=0.2), "left", frame, alpha)
+        self.assertTrue(rig.behind)
+        self.assertTrue(rig.cut)
+        # The shoulder sits just inside the body's left edge, and the arm hangs down from it.
+        self.assertGreater(rig.shoulder[0], 620)
+        self.assertLess(rig.shoulder[0], 700)
+        self.assertGreater(rig.tip[1], rig.shoulder[1] + 200)
+
+    def test_visible_arm_is_used_as_it_is(self) -> None:
+        frame, alpha = self._frame()
+        rig = rig_from_pose(_turned_pose(hidden=0.95), "left", frame, alpha)
+        self.assertFalse(rig.behind)
+        self.assertAlmostEqual(rig.shoulder[0], 0.46 * 1920, delta=1)
+
+    def test_held_bag_is_dropped_from_the_hand(self) -> None:
+        image = np.zeros((10, 10, 4), dtype=np.uint8)
+        image[..., 3] = 255
+        image[:5, :, :3] = (200, 160, 130)  # skin
+        image[5:, :, :3] = (20, 20, 22)  # black bag
+        piece = Piece(image, 5, 5)
+        _drop_held_object(piece)
+        self.assertTrue((piece.image[:5, :, 3] == 255).all())
+        self.assertTrue((piece.image[5:, :, 3] == 0).all())
+
+    def test_gestures_are_only_replaced_where_the_hands_moved(self) -> None:
+        calm = _turned_pose(0.9)
+        still = StillBody(np.zeros((1080, 1920, 3), np.float32), np.zeros((1080, 1920), np.float32), np.zeros(2), 300, 20, 0.0, calm)
+        resting = HandTrack(poses=[(0.0, calm), (0.5, calm)])
+        self.assertIsNone(gesture_zone(resting, still, 0.25, 30))
+        raised = dict(calm)
+        raised[16] = (0.43, 0.50, 0.9)
+        raised[20] = (0.42, 0.45, 0.9)
+        zone = gesture_zone(HandTrack(poses=[(0.0, raised), (0.5, raised)]), still, 0.25, 30)
+        self.assertIsNotNone(zone)
+        self.assertEqual(zone[int(0.50 * 270), int(0.43 * 480)], 1)
+        self.assertEqual(zone[int(0.30 * 270), int(0.52 * 480)], 0)  # the collar stays live
+
+    def test_writing_side_setting(self) -> None:
+        self.assertEqual(choose_side([], "right"), "right")
+        self.assertEqual(choose_side([], "auto"), "left")
+        self.assertEqual(choose_side([HandTrack(body=(0.1, 0, 0.4, 1))], "auto"), "right")
 
 
 @unittest.skipIf(shutil.which("ffmpeg") is None, "ffmpeg is required")
