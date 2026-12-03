@@ -57,9 +57,9 @@ MIN_WRITING = 0.8
 # How far past the shoulder, towards the body, the original arm is still erased (in arm radii).
 ERASE_INSET = 1.0
 # How far from the shoulder the column may reach, as a share of the arm's full reach.
-REACH_OUT = 0.8
-REACH_UP = 0.62
-REACH_DOWN = 0.55
+REACH_OUT = 0.85
+REACH_UP = 0.5
+REACH_DOWN = 0.5
 SHADOW = 0.28
 DEFAULT_BODY = (0.36, 0.12, 0.64, 1.0)
 
@@ -187,7 +187,9 @@ GESTURE_DIFFERENCE = 30.0
 GESTURE_GROW = 26
 
 
-def gesture_zone(track: HandTrack | None, still: StillBody, t: float, radius: float) -> np.ndarray | None:
+def gesture_zone(
+    track: HandTrack | None, still: StillBody, t: float, radius: float, always: str | None = None
+) -> np.ndarray | None:
     """Quarter-size mask around both forearms and hands at time t, where they have moved from the calm pose.
 
     Only these areas may be replaced, so the collar, neck and the rest of the torso always stay live.
@@ -199,12 +201,13 @@ def gesture_zone(track: HandTrack | None, still: StillBody, t: float, radius: fl
     small = np.zeros((HEIGHT // 4, WIDTH // 4), dtype=np.uint8)
     calm = still.pose
     drawn = False
-    for elbow, wrist, index in ((14, 16, 20), (13, 15, 19)):
+    for side, (elbow, wrist, index) in (("left", (14, 16, 20)), ("right", (13, 15, 19))):
         points = [track.landmark_at(i, t) for i in (elbow, wrist, index)]
         if None in points:
             continue
         e, w, k = (np.array(p[:2]) * (WIDTH, HEIGHT) for p in points)
-        if calm and wrist in calm:
+        # always: the board-side arm whose writing is drawn; its real forearm and hand never show.
+        if side != always and calm and wrist in calm:
             rest = np.array(calm[wrist][:2]) * (WIDTH, HEIGHT)
             if np.linalg.norm(w - rest) < radius * 0.8:
                 continue
@@ -261,18 +264,40 @@ def build_rig(track: HandTrack | None, plate: Path, side: str) -> ArmRig:
     return rig
 
 
-def build_rig_and_still(track: HandTrack | None, plate: Path, side: str) -> tuple[ArmRig, StillBody | None]:
+def build_rig_and_still(
+    track: HandTrack | None, plate: Path, side: str, rig: ArmRig | None = None
+) -> tuple[ArmRig, StillBody | None]:
+    """The arm rig and still body for one plate. Pass rig to reuse one arm across a lesson's plates."""
     time = calm_time(track)
     frame = first_frame(plate, time)
     pose = next((pose for when, pose in track.found_poses() if when == time), None) if track else None
     pick = 0 if side == "left" else 1
     needed = {LANDMARKS[name][pick] for name in ("shoulder", "elbow", "wrist", "index")} | {LANDMARKS["shoulder"][1 - pick]}
     if pose and needed <= set(pose):
-        _, alpha = key_plate(frame)
-        rig = rig_from_pose(pose, side, frame, alpha)
+        if rig is None:
+            _, alpha = key_plate(frame)
+            rig = rig_from_pose(pose, side, frame, alpha)
         return rig, make_still(frame, pose, rig, time)
+    if rig is not None:
+        return rig, None
     body = track.body if track and track.body else DEFAULT_BODY
     return rig_from_body(body, side, frame), None
+
+
+def one_arm(built: list[tuple[ArmRig, StillBody | None]]) -> tuple[ArmRig, StillBody | None]:
+    """The arm (and, for a hidden arm, the still body) for the whole lesson.
+
+    Every plate shows the same avatar and framing, so if the board-side arm is hidden in
+    any plate it is treated as hidden in all of them, and that plate's calm frame, where
+    the real arm cannot be seen, stands in for the body in every plate.
+    """
+    for rig, still in built:
+        if rig.behind:
+            return rig, still
+    for rig, still in built:
+        if rig.cut:
+            return rig, None
+    return built[0][0], None
 
 
 def writing_region(rig: ArmRig, body: tuple[float, float, float, float] | None) -> tuple[int, int, int, int]:
@@ -387,7 +412,8 @@ def render_written_step(
                 rgb, alpha = key_plate(frame)
                 if still is not None:
                     shift = _mid_at(track, t, still.mid) - still.mid
-                    rgb, alpha = blend_still(rgb, alpha, still, shift, gesture_zone(track, still, t, rig.radius))
+                    always = rig.side if rig.behind else None
+                    rgb, alpha = blend_still(rgb, alpha, still, shift, gesture_zone(track, still, t, rig.radius, always))
                     shoulder = rig.shoulder + shift
                 else:
                     shoulder = _shoulder_at(track, rig, t)
@@ -490,7 +516,15 @@ def assemble_written_lesson(
     pairs = list(zip(plates, steps))
     tracks = [track_at(plate, folder) for plate, _ in pairs]
     side = choose_side(tracks)
-    built = [build_rig_and_still(track, plate, side) for (plate, _), track in zip(pairs, tracks)]
+    first_pass = [build_rig_and_still(track, plate, side) for (plate, _), track in zip(pairs, tracks)]
+    arm, shared_still = one_arm(first_pass)
+    if shared_still is not None:
+        built = [(arm, shared_still) for _ in first_pass]
+    else:
+        built = [
+            build_rig_and_still(track, plate, side, arm) if rig is not arm else (rig, still)
+            for ((plate, _), track), (rig, still) in zip(zip(pairs, tracks), first_pass)
+        ]
     rigs = [rig for rig, _ in built]
     body = next((track.body for track in tracks if track and track.body), None)
     left, right, top, bottom = writing_region(rigs[0], body)
