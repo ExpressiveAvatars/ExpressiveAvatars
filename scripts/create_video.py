@@ -13,6 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from expressive_avatars.composite import CompositeError, assemble_lesson
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
+from expressive_avatars.scene.director import SceneDirector
+from expressive_avatars.scene.plan import validate_plan
+from expressive_avatars.scene.render import integrate_lesson
 from expressive_avatars.scripting import PromptRejected, ensure_allowed, lesson_steps, video_title
 
 
@@ -25,6 +28,7 @@ def main() -> int:
         help="Review JSON from refine_prompt.py. Defaults to OUTPUT_DIR/review.json",
     )
     parser.add_argument("--script", help="Replace the spoken script in the review file")
+    parser.add_argument("--no-scene", action="store_true", help="Use the original single-board composite")
     parser.add_argument("--yes", action="store_true", help="Submit without asking for confirmation")
     args = parser.parse_args()
 
@@ -108,7 +112,19 @@ def main() -> int:
             client.download(finished["video_url"], path)
             paths.append(path)
         destination = settings.output_dir / "lesson.mp4"
-        assemble_lesson(paths, steps, destination)
+        if args.no_scene or not settings.scene_integration:
+            assemble_lesson(paths, steps, destination)
+        else:
+            plan = review.get("scene")
+            try:
+                plan = validate_plan(plan, steps, source=(plan or {}).get("source", "offline"))
+            except (ValueError, AttributeError):
+                labels = [o.get("label", "") for o in review.get("objects") or [] if isinstance(o, dict)]
+                plan = SceneDirector(settings.anthropic_api_key, settings.anthropic_model).plan(steps, labels, original)
+            report = integrate_lesson(paths, steps, destination, scene=plan)
+            for item in report["quality"]:
+                for warning in item["warnings"]:
+                    print(f"  step {item['index']}: {warning}")
     except (HeyGenError, CompositeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

@@ -14,6 +14,9 @@ from expressive_avatars.bert_prompt import PromptRejected, get_identifier
 from expressive_avatars.composite import CompositeError, assemble_lesson
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
+from expressive_avatars.scene.director import SceneDirector
+from expressive_avatars.scene.plan import fallback_plan, validate_plan
+from expressive_avatars.scene.render import integrate_lesson
 from expressive_avatars.scripting import ensure_allowed, lesson_steps, video_title
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -40,6 +43,9 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
             return client
         return HeyGenClient(settings.api_key)
 
+    def director():
+        return SceneDirector(settings.anthropic_api_key, settings.anthropic_model)
+
     @app.get("/")
     def index():
         return render_template("index.html")
@@ -57,6 +63,7 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
                 "aspect_ratio": settings.aspect_ratio,
                 "resolution": settings.resolution,
                 "model": settings.bert_model,
+                "scene_integration": settings.scene_integration,
             }
         )
 
@@ -71,6 +78,11 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
             return jsonify({"error": str(exc)}), 400
         except RuntimeError as exc:
             return jsonify({"error": str(exc)}), 500
+        if settings.scene_integration and review.get("steps"):
+            # One Claude call per refine (offline rules without a key). The plan is shown in the
+            # review step so the user sees the board and props before any HeyGen credits are spent.
+            labels = [item.get("label", "") for item in review.get("objects") or [] if isinstance(item, dict)]
+            review["scene"] = director().plan(review["steps"], labels, review.get("original_prompt", ""))
         _write_review(settings.output_dir, review)
         return jsonify(review)
 
@@ -100,6 +112,14 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
             "actions": payload.get("actions") or [],
             "objects": payload.get("objects") or [],
         }
+        scene = None
+        if settings.scene_integration and payload.get("scene_integration", True):
+            # The browser sends the plan back, so it is untrusted. Re-validate against the real steps.
+            try:
+                scene = validate_plan(payload.get("scene"), steps, source=(payload.get("scene") or {}).get("source", "offline"))
+            except (ValueError, AttributeError):
+                scene = fallback_plan(steps, [item.get("label", "") for item in review["objects"] if isinstance(item, dict)])
+            review["scene"] = scene
         _write_review(settings.output_dir, review)
         title = payload.get("title") or video_title(original)
         plates = []
@@ -130,6 +150,7 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
                 "plates": plates,
                 "script_text": script,
                 "clipped": clipped,
+                "scene": scene,
             },
         )
         return jsonify(
@@ -147,7 +168,7 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
             abort(404)
         job = _read_job(settings.output_dir, video_id)
         if job is not None:
-            return jsonify(_lesson_status(settings, api(), job, assembler or assemble_lesson))
+            return jsonify(_lesson_status(settings, api(), job, assembler))
         try:
             video = api().retrieve_video(video_id)
         except HeyGenError as exc:
@@ -182,7 +203,7 @@ def _lesson_status(settings: Settings, client, job: dict, assembler) -> dict:
     job_id = job["id"]
     destination = settings.output_dir / f"{job_id}.mp4"
     if job.get("status") == "completed" and destination.is_file():
-        return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4"}
+        return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4", "quality": job.get("quality", [])}
     if job.get("status") == "failed":
         return {"id": job_id, "status": "failed", "failure_message": job.get("error") or "A plate failed."}
 
@@ -220,12 +241,19 @@ def _lesson_status(settings: Settings, client, job: dict, assembler) -> dict:
                 if not path.is_file():
                     client.download(video["video_url"], path)
                 paths.append(path)
-            assembler(paths, job["steps"], destination)
+            if assembler is not None:
+                chosen = assembler
+            else:
+                chosen = integrate_lesson if job.get("scene") else assemble_lesson
+            extra = {"scene": job["scene"]} if job.get("scene") else {}
+            result = chosen(paths, job["steps"], destination, **extra)
+            if isinstance(result, dict) and result.get("quality"):
+                job["quality"] = result["quality"]
         except (HeyGenError, CompositeError, OSError) as exc:
             return {"id": job_id, "status": "processing", "detail": str(exc)}
     job["status"] = "completed"
     _write_job(settings.output_dir, job)
-    return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4"}
+    return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4", "quality": job.get("quality", [])}
 
 
 def _job_path(output_dir: Path, job_id: str) -> Path:

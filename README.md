@@ -42,6 +42,32 @@ python scripts/create_video.py
 
 `create_video.py` prints the script and asks for confirmation before submitting. Pass `--yes` to submit from a non-interactive shell, or `--script` to replace the spoken text.
 
+## Scene integration (background prototype)
+
+This prototype makes the board, text, and props look like part of the same scene as the avatar. The first version drew one flat green board with the default font, keyed the avatar with ffmpeg's `chromakey` (green fringe on the edges), and could put text behind the avatar. The scene module replaces that composite.
+
+| Piece | File | What it does |
+| --- | --- | --- |
+| Scene director | `scene/director.py` | One Claude call plans each step: a title, up to three short lines, and up to two props. Without a key it falls back to offline rules. |
+| Plan validation | `scene/plan.py` | Keeps only allowed prop kinds, short text, and clamped numbers. The prompt filter also runs on the model's text. |
+| Props | `scene/props.py` | Newton's cradle (it swings), wrench, ball, textbook, and a chalk vector arrow, all drawn in code. |
+| Board | `scene/board.py` | Slate board, wooden frame, chalk tray, and chalk-style text that writes itself on. |
+| Keying | `scene/keying.py` | Green matte, edge unmixing, spill removal, shadow, and edge light. |
+| Layout | `scene/layout.py` | Finds where the avatar stands, then places text and props in free space. |
+| Compositor | `scene/render.py` | Streams frames between ffmpeg and numpy, then joins the steps. |
+
+Setup: copy `.env.example` to `.env`. Replace the placeholders `HEYGEN_API_KEY`, `HEYGEN_AVATAR_ID`, `HEYGEN_VOICE_ID`, and `ANTHROPIC_API_KEY` with your own values. Any value that still starts with `your-` is ignored, and the avatar falls back to the sample Dante look. The placeholder in `.env.example` is ignored. Set `SCENE_INTEGRATION=0` to go back to the original composite.
+
+Try it with no HeyGen credits. The demo draws a stand-in avatar on a green screen:
+
+```bash
+python scripts/scene_demo.py --seconds 3
+```
+
+It writes `outputs/scene_demo/lesson_scene.mp4`, a `stills.png` contact sheet, the scene plan, and `quality.json`. To test on real HeyGen plates (saved from one paid run), pass them in step order: `python scripts/scene_demo.py --plate outputs/<id1>.mp4 outputs/<id2>.mp4 outputs/<id3>.mp4`. Real renders return the same quality report: layout overlap, edge spill, and a flag when a plate has no green background or the avatar was not found.
+
+Known limits: the pointer line only appears when there is room between the text and the hand. Props sit beside the avatar and do not attach to the hand. A green shirt would be keyed out. Compositing takes about 20 seconds per 3-second step at 1080p.
+
 ## Configuration
 
 Settings are read from the environment and from `.env`. See `.env.example` for the full list.
@@ -58,6 +84,9 @@ Settings are read from the environment and from `.env`. See `.env.example` for t
 | `HEYGEN_RESOLUTION` | `720p` or `1080p`. Default `1080p` |
 | `BERT_MODEL` | Hugging Face checkpoint. Default `bert-base-uncased` |
 | `BERT_DEVICE` | `cpu`, `cuda`, or `mps` |
+| `ANTHROPIC_API_KEY` | Your key for the scene director. Optional |
+| `ANTHROPIC_MODEL` | Model for the scene director. Default `claude-sonnet-5-5` |
+| `SCENE_INTEGRATION` | `0` turns the scene module off |
 | `PORT` | Local server port. Default `5000` |
 | `OUTPUT_DIR` | Review JSON and downloaded videos. Default `outputs` |
 
