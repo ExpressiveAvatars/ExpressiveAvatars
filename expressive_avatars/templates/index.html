@@ -95,6 +95,9 @@
       <ul id="findings"></ul>
       <p class="meta">Blackboard text</p>
       <ul id="board"></ul>
+      <p class="meta">Scene plan <span id="scene-source"></span></p>
+      <ul id="scene"></ul>
+      <label><input id="use-scene" type="checkbox" checked style="width:auto"> Draw the board and props around the avatar</label>
       <label for="script">Spoken script sent to HeyGen</label>
       <textarea id="script"></textarea>
       <div class="row">
@@ -157,6 +160,9 @@
         "No action or object stood out."
       );
       list(board, body.overlay_text || [], "No blackboard text was found.");
+      const scene = body.scene;
+      document.querySelector("#scene-source").textContent = scene ? `(${scene.source === "claude" ? "planned by " + scene.model : "offline rules"})` : "";
+      list(document.querySelector("#scene"), scene ? scene.steps.map((s) => `${s.title}: ${s.lines.join(" / ")}${s.props.length ? " | props: " + s.props.map((p) => p.kind).join(", ") : ""}`) : [], "Scene integration is off.");
       limitations.replaceChildren();
       for (const line of body.limitations || []) {
         const note = document.createElement("p");
@@ -188,7 +194,9 @@
           overlay_text: review.overlay_text,
           actions: review.actions,
           objects: review.objects,
-          title: review.original_prompt
+          title: review.original_prompt,
+          scene: review.scene || null,
+          scene_integration: document.querySelector("#use-scene").checked
         })
       });
       const body = await response.json();
@@ -211,7 +219,8 @@
         return;
       }
       if (body.local_url) {
-        status.textContent = "Render complete.";
+        const flagged = (body.quality || []).filter((q) => q.flagged).length;
+        status.textContent = flagged ? `Render complete. ${flagged} step(s) need a look: ${(body.quality.find((q) => q.flagged).warnings || []).join(" ")}` : "Render complete.";
         const video = document.createElement("video");
         video.controls = true;
         video.src = body.local_url;
