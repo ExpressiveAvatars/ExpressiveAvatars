@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from expressive_avatars.composite import CompositeError, assemble_lesson
+from expressive_avatars.blackboard import draw_blackboard
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
 from expressive_avatars.scripting import PromptRejected, ensure_allowed, lesson_steps, video_title
@@ -53,7 +53,7 @@ def main() -> int:
     print(f"Avatar: {settings.avatar_name} ({settings.avatar_id})")
     print(f"Engine: {settings.engine}")
     print(f"Voice: {settings.voice_id}")
-    print(f"Plates: {len(steps)} green-screen render(s). The line is drawn beside the fingertip afterward.")
+    print("Background: one blackboard image with the chalk lines already on it.")
     print(f"Length: about {settings.max_seconds} seconds of speech.")
     if clipped:
         print("The script was shortened to stay inside that limit.")
@@ -61,7 +61,7 @@ def main() -> int:
     print("Pointing:")
     for step in steps:
         print(f"  - {step['board']}")
-        print(f"    {step['motion']}")
+    print(f"Motion: {steps[0]['motion']}")
     print("\nSpoken script:\n")
     print(script)
 
@@ -76,40 +76,38 @@ def main() -> int:
 
     client = HeyGenClient(settings.api_key)
     settings.output_dir.mkdir(parents=True, exist_ok=True)
-    paths = []
     try:
-        for step in steps:
-            created = client.create_plate(
-                script_text=step["speech"],
-                avatar_id=settings.avatar_id,
-                voice_id=settings.voice_id,
-                title=f"{video_title(original)} step {step['index']}",
-                aspect_ratio=settings.aspect_ratio,
-                resolution=settings.resolution,
-                engine=settings.engine,
-                motion_prompt=step["motion"],
-            )
-            video_id = created.get("id")
-            if not video_id:
-                print(f"HeyGen did not return a video ID: {created}", file=sys.stderr)
-                return 1
-            print(f"Rendering plate {step['index']} ({video_id})…")
+        asset_id = client.upload_image(draw_blackboard(steps))
+        created = client.create_video(
+            script_text=script,
+            avatar_id=settings.avatar_id,
+            voice_id=settings.voice_id,
+            title=video_title(original),
+            aspect_ratio=settings.aspect_ratio,
+            resolution=settings.resolution,
+            engine=settings.engine,
+            motion_prompt=steps[0]["motion"],
+            remove_background=True,
+            background_asset_id=asset_id,
+        )
+        video_id = created.get("id")
+        if not video_id:
+            print(f"HeyGen did not return a video ID: {created}", file=sys.stderr)
+            return 1
+        print(f"Rendering the lesson on the blackboard ({video_id})…")
 
-            def report(video: dict) -> None:
-                print(f"  status: {video.get('status')}")
+        def report(video: dict) -> None:
+            print(f"  status: {video.get('status')}")
 
-            finished = client.wait_until_complete(
-                video_id,
-                timeout_seconds=settings.timeout_seconds,
-                poll_seconds=settings.poll_seconds,
-                on_status=report,
-            )
-            path = settings.output_dir / f"{video_id}.mp4"
-            client.download(finished["video_url"], path)
-            paths.append(path)
+        finished = client.wait_until_complete(
+            video_id,
+            timeout_seconds=settings.timeout_seconds,
+            poll_seconds=settings.poll_seconds,
+            on_status=report,
+        )
         destination = settings.output_dir / "lesson.mp4"
-        assemble_lesson(paths, steps, destination)
-    except (HeyGenError, CompositeError) as exc:
+        client.download(finished["video_url"], destination)
+    except HeyGenError as exc:
         print(str(exc), file=sys.stderr)
         return 1
 

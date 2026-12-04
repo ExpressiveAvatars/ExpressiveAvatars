@@ -12,6 +12,8 @@ import requests
 API_ROOT = "https://api.heygen.com"
 TERMINAL_FAILURES = {"failed"}
 PLATE_GREEN = "#00FF00"
+# Photo avatars default to a small range. Pointing at a line needs the full reach.
+POINT_EXPRESSIVENESS = "high"
 _HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 
 
@@ -42,6 +44,7 @@ class HeyGenClient:
         motion_prompt: str = "",
         remove_background: bool = False,
         expressiveness: str = "",
+        background_asset_id: str = "",
     ) -> dict:
         if not avatar_id:
             raise HeyGenError(
@@ -55,13 +58,17 @@ class HeyGenClient:
             "title": title[:120],
             "aspect_ratio": aspect_ratio,
             "resolution": resolution,
-            "background": background_setting(background),
+            "background": (
+                {"type": "image", "asset_id": background_asset_id}
+                if background_asset_id
+                else background_setting(background)
+            ),
             "engine": {"type": engine},
             "fit": "contain",
         }
         if motion_prompt:
             payload["motion_prompt"] = motion_prompt
-            payload["expressiveness"] = expressiveness or "medium"
+            payload["expressiveness"] = expressiveness or POINT_EXPRESSIVENESS
         if remove_background:
             payload["remove_background"] = True
         if voice_id:
@@ -92,7 +99,7 @@ class HeyGenClient:
             engine=engine,
             motion_prompt=motion_prompt,
             remove_background=True,
-            expressiveness="low",
+            expressiveness=POINT_EXPRESSIVENESS,
         )
 
     def upload_image(self, image: bytes) -> str:
@@ -146,7 +153,7 @@ class HeyGenClient:
                 "script": step["speech"],
                 "engine": {"type": engine},
                 "motion_prompt": step["motion"],
-                "expressiveness": "low",
+                "expressiveness": POINT_EXPRESSIVENESS,
                 "remove_background": True,
                 "background": background,
             }

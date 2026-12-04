@@ -10,11 +10,19 @@ from unittest.mock import patch
 from expressive_avatars.bert_prompt import ActionIdentifier
 from expressive_avatars.catalog import ACTIONS
 from expressive_avatars.config import SAMPLE_AVATAR_ID, SAMPLE_VOICE_ID, Settings
-from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
-from expressive_avatars.blackboard import draw_blackboard
-from expressive_avatars.composite import assemble_lesson, pointing_tip, text_origin
+from expressive_avatars.heygen_client import POINT_EXPRESSIVENESS, HeyGenClient, HeyGenError
+from expressive_avatars.blackboard import FALLBACK_SLOTS, draw_blackboard
+from expressive_avatars.composite import assemble_lesson, detect_fingertips, layout_lines, pointing_tip, text_origin
 from expressive_avatars.heygen_client import PLATE_GREEN
-from expressive_avatars.scripting import SAMPLE_PROMPT, PromptRejected, clip_script, lesson_steps, point_motion, speak_equation
+from expressive_avatars.scripting import (
+    POINT_MOTION,
+    SAMPLE_PROMPT,
+    PromptRejected,
+    clip_script,
+    lesson_steps,
+    point_motion,
+    speak_equation,
+)
 from expressive_avatars.web import create_app
 
 
@@ -82,9 +90,14 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn("I'll write", review["script_text"])
         self.assertNotIn("F = ma", review["script_text"])
         self.assertEqual(review["direction_notes"][0], review["steps"][0]["motion"])
-        self.assertIn("close to your chest", review["steps"][0]["motion"])
-        self.assertIn("close to your chest", review["steps"][1]["motion"])
-        self.assertIn("close to your chest", review["steps"][2]["motion"])
+        self.assertEqual(review["steps"][0]["motion"], POINT_MOTION)
+        self.assertEqual(review["steps"][1]["motion"], POINT_MOTION)
+        self.assertEqual(review["steps"][2]["motion"], POINT_MOTION)
+        self.assertIn("index finger", POINT_MOTION)
+        self.assertIn("top line", POINT_MOTION)
+        self.assertIn("sweep", POINT_MOTION)
+        self.assertIn("bottom line", POINT_MOTION)
+        self.assertNotIn("close to your chest", POINT_MOTION)
 
     def test_paraphrase_matches_by_embedding(self) -> None:
         sentence = "The instructor approaches the slate and marks the relation."
@@ -146,7 +159,11 @@ class HeyGenTests(unittest.TestCase):
 
     def test_point_adds_a_gesture_prompt(self) -> None:
         motion = point_motion([{"label": "point"}], [{"label": "blackboard"}, {"label": "newton's cradle"}])
-        self.assertEqual(motion, "Point with an open hand toward the newton's cradle at the side of the frame.")
+        self.assertEqual(
+            motion,
+            "Throw one arm straight out to the side and point with the index finger at the newton's cradle, "
+            "then sweep that point across it. Energetic, and stay in place.",
+        )
         with patch("expressive_avatars.heygen_client.requests.request") as request:
             request.return_value.status_code = 201
             request.return_value.json.return_value = {"video_id": "v_1", "status": "waiting"}
@@ -158,7 +175,7 @@ class HeyGenTests(unittest.TestCase):
             )
         payload = request.call_args.kwargs["json"]
         self.assertEqual(payload["motion_prompt"], motion)
-        self.assertEqual(payload["expressiveness"], "medium")
+        self.assertEqual(payload["expressiveness"], POINT_EXPRESSIVENESS)
 
     def test_lesson_is_three_scenes_on_one_blackboard(self) -> None:
         steps, clipped = lesson_steps(SAMPLE_PROMPT, 10)
@@ -191,8 +208,8 @@ class HeyGenTests(unittest.TestCase):
             scene_input = scene["input"]
             self.assertEqual(scene["type"], "avatar_video")
             self.assertEqual(scene_input["engine"], {"type": "avatar_iv"})
-            self.assertEqual(scene_input["expressiveness"], "low")
-            self.assertIn("close to your chest", scene_input["motion_prompt"])
+            self.assertEqual(scene_input["expressiveness"], "high")
+            self.assertEqual(scene_input["motion_prompt"], POINT_MOTION)
             self.assertTrue(scene_input["remove_background"])
             self.assertEqual(scene_input["background"]["source"]["asset_id"], "asset-1")
             motions.append(scene_input["motion_prompt"])
@@ -214,8 +231,25 @@ class HeyGenTests(unittest.TestCase):
         self.assertEqual(payload["type"], "avatar")
         self.assertEqual(payload["background"], {"type": "color", "value": PLATE_GREEN})
         self.assertTrue(payload["remove_background"])
-        self.assertEqual(payload["expressiveness"], "low")
+        self.assertEqual(payload["expressiveness"], "high")
         self.assertEqual(payload["script"], "Step 1. Momentum.")
+
+    def test_board_image_is_the_background(self) -> None:
+        with patch("expressive_avatars.heygen_client.requests.request") as request:
+            request.return_value.status_code = 201
+            request.return_value.json.return_value = {"video_id": "v_board", "status": "waiting"}
+            HeyGenClient("test-key").create_video(
+                script_text="Step 1. Momentum.",
+                avatar_id=SAMPLE_AVATAR_ID,
+                title="Lesson",
+                motion_prompt=POINT_MOTION,
+                remove_background=True,
+                background_asset_id="asset-1",
+            )
+        payload = request.call_args.kwargs["json"]
+        self.assertEqual(payload["background"], {"type": "image", "asset_id": "asset-1"})
+        self.assertTrue(payload["remove_background"])
+        self.assertNotIn("value", payload["background"])
 
     def test_text_sits_beside_the_fingertip(self) -> None:
         left, top = text_origin((0.70, 0.45), 400, 120)
@@ -223,6 +257,24 @@ class HeyGenTests(unittest.TestCase):
         self.assertGreater(top, 36)
         fallback_left, _fallback_top = text_origin(None, 400, 120)
         self.assertEqual(fallback_left, 72)
+
+    def test_lines_stack_when_the_hand_stays_put(self) -> None:
+        steps = [{"index": index, "text": "momentum"} for index in (1, 2, 3)]
+        placed = layout_lines(steps, [(0.7, 0.4), (0.7, 0.4), (0.7, 0.4)])
+        self.assertLess(placed[0]["top"], placed[1]["top"])
+        self.assertLess(placed[1]["top"], placed[2]["top"])
+        self.assertLessEqual(placed[0]["top"] + placed[0]["height"], placed[1]["top"])
+        self.assertLessEqual(placed[1]["top"] + placed[1]["height"], placed[2]["top"])
+
+    def test_fingertip_detector_accepts_the_work_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            tips = detect_fingertips(Path(directory) / "plate.mp4", Path(directory), 3)
+        self.assertEqual(tips, [None, None, None])
+
+    def test_missing_hand_uses_the_left_slot(self) -> None:
+        placed = layout_lines([{"index": 1, "text": "momentum"}], [None])
+        self.assertEqual(placed[0]["left"], FALLBACK_SLOTS[0][0])
+        self.assertEqual(placed[0]["top"], FALLBACK_SLOTS[0][1])
 
     def test_raised_hand_is_the_point(self) -> None:
         tip = pointing_tip([(0.55, 0.92), (0.41, 0.50), (0.37, 0.58), (0.50, 0.84)])
@@ -261,7 +313,17 @@ class HeyGenTests(unittest.TestCase):
                 capture_output=True,
             )
             lesson = folder / "lesson.mp4"
-            assemble_lesson([plate], [{"index": 1, "text": "momentum"}], lesson, fingertip_at=lambda path, work: (0.7, 0.4))
+            steps = [
+                {"index": 1, "text": "momentum"},
+                {"index": 2, "text": "force"},
+                {"index": 3, "text": "cradle"},
+            ]
+            assemble_lesson(
+                plate,
+                steps,
+                lesson,
+                fingertips_at=lambda path, work, count: [(0.75, 0.22), (0.75, 0.50), (0.75, 0.78)][:count],
+            )
             self.assertTrue(lesson.is_file())
             frame = folder / "frame.png"
             subprocess.run(
@@ -271,8 +333,14 @@ class HeyGenTests(unittest.TestCase):
             )
             from PIL import Image
 
-            pixel = Image.open(frame).convert("RGB").getpixel((8, 8))
+            image = Image.open(frame).convert("RGB")
+            pixel = image.getpixel((8, 8))
             self.assertLess(pixel[1], 80)
+            width, height = image.size
+            for top, bottom in ((0, height // 3), (height // 3, 2 * height // 3), (2 * height // 3, height)):
+                crop = image.crop((0, top, width, bottom))
+                chalk = sum(1 for red, green, blue in crop.getdata() if red > 180 and green > 160 and blue > 140)
+                self.assertGreater(chalk, 20)
             probe = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(lesson)],
                 check=True,
@@ -374,7 +442,11 @@ class WebTests(unittest.TestCase):
                 self.calls = []
                 self.created = None
 
-            def create_plate(self, **kwargs):
+            def upload_image(self, image: bytes) -> str:
+                self.uploaded = image
+                return "asset-1"
+
+            def create_video(self, **kwargs):
                 self.calls.append(kwargs)
                 self.created = dict(kwargs)
                 self.created["script_text"] = kwargs["script_text"]
@@ -425,17 +497,34 @@ class WebTests(unittest.TestCase):
             self.assertEqual(generated.status_code, 200)
             body = generated.get_json()
             self.assertEqual(body["status"], "processing")
-            self.assertEqual(body["plates"], ["plate-1"])
+            self.assertEqual(body["video_id"], "plate-1")
+            self.assertNotIn("plates", body)
+            self.assertEqual(len(client.calls), 1)
             self.assertEqual(client.created["script_text"], "Hello from the edited script.")
             self.assertEqual(client.created["avatar_id"], SAMPLE_AVATAR_ID)
             self.assertEqual(client.created["voice_id"], SAMPLE_VOICE_ID)
             self.assertEqual(client.created["engine"], "avatar_iv")
-            self.assertIn("close to your chest", client.created["motion_prompt"])
-            self.assertIn(b"green-screen", page.data)
+            self.assertEqual(client.created["motion_prompt"], POINT_MOTION)
+            self.assertEqual(client.created["background_asset_id"], "asset-1")
+            self.assertTrue(client.created["remove_background"])
+            self.assertTrue(client.uploaded.startswith(b"\x89PNG"))
+            self.assertNotIn(b"green-screen", page.data)
 
             finished = http.get(f"/api/videos/{body['id']}")
             self.assertEqual(finished.status_code, 200)
             self.assertEqual(finished.get_json()["local_url"], f"/downloads/{body['id']}.mp4")
+
+            triple = http.post(
+                "/api/generate",
+                json={"script_text": SAMPLE_PROMPT, "original_prompt": SAMPLE_PROMPT},
+            )
+            self.assertEqual(triple.status_code, 200)
+            self.assertEqual(len(client.calls), 2)
+            self.assertEqual(triple.get_json()["video_id"], "plate-2")
+            self.assertIn("Step 1. momentum is mass times velocity.", client.created["script_text"])
+            self.assertIn("Step 2. force changes momentum.", client.created["script_text"])
+            self.assertIn("Step 3. the cradle keeps moving.", client.created["script_text"])
+            self.assertEqual(client.created["motion_prompt"], POINT_MOTION)
 
             long_script = " ".join(f"word{index}" for index in range(40))
             clipped = http.post(

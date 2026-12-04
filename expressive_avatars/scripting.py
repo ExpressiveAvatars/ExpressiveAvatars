@@ -21,8 +21,8 @@ _BOARD = {"blackboard", "whiteboard"}
 _NOT_A_PROP = _BOARD | {"equation", "chalk"}
 
 AVATAR_LIMIT = (
-    "Each step is a green-screen plate. The pointing hand stays close to his chest. "
-    "After the render, that step's line is drawn beside the fingertip. "
+    "The chalk lines are already on the blackboard image sent to HeyGen. "
+    "The arm reaches out and sweeps from the top line to the bottom. "
     "The avatar does not walk, write, demonstrate, or read an equation."
 )
 
@@ -37,6 +37,13 @@ _STEP_INDEX = {"1": 1, "one": 1, "2": 2, "two": 2, "3": 3, "three": 3}
 
 # Slow narration, so a clipped script stays within the billed length.
 _WORDS_PER_SECOND = 2.0
+
+# One two-beat gesture for the whole plate. Avatar IV follows a short instruction more reliably
+# than a list of separate points, and the reach has to travel from the top line to the bottom.
+POINT_MOTION = (
+    "Throw one arm straight out to the side and point with the index finger at the top line, "
+    "then sweep that point down to the bottom line. Energetic, and stay in place."
+)
 
 
 class PromptRejected(ValueError):
@@ -233,10 +240,7 @@ def lesson_steps(text: str, max_seconds: int = 10) -> tuple[list[dict], bool]:
     steps = []
     for step, words in zip(parsed, bodies):
         body = " ".join(words)
-        motion = (
-            "Point with a small gesture and keep that hand close to your chest, in front of your shirt. "
-            "Do not reach outward and do not move the other arm."
-        )
+        motion = POINT_MOTION
         if labeled:
             speech = f"Step {step['index']}. {body}".strip()
             if speech[-1] not in ".!?":
@@ -265,8 +269,11 @@ def point_motion(actions, objects) -> str:
     object_labels = [_label(item) for item in objects or []]
     target = next((label for label in object_labels if label and label not in _NOT_A_PROP), None)
     if target:
-        return f"Point with an open hand toward the {target} at the side of the frame."
-    return "Point with an open hand toward the side of the frame."
+        return (
+            f"Throw one arm straight out to the side and point with the index finger at the {target}, "
+            "then sweep that point across it. Energetic, and stay in place."
+        )
+    return POINT_MOTION
 
 
 def _label(item) -> str:

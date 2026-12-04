@@ -11,7 +11,7 @@ from pathlib import Path
 from flask import Flask, abort, jsonify, render_template, request, send_from_directory
 
 from expressive_avatars.bert_prompt import PromptRejected, get_identifier
-from expressive_avatars.composite import CompositeError, assemble_lesson
+from expressive_avatars.blackboard import draw_blackboard
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
 from expressive_avatars.scripting import ensure_allowed, lesson_steps, video_title
@@ -102,24 +102,32 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
         }
         _write_review(settings.output_dir, review)
         title = payload.get("title") or video_title(original)
-        plates = []
         try:
-            for step in steps:
-                created = api().create_plate(
-                    script_text=step["speech"],
-                    avatar_id=settings.avatar_id,
-                    voice_id=settings.voice_id,
-                    title=f"{title} step {step['index']}",
-                    aspect_ratio=settings.aspect_ratio,
-                    resolution=settings.resolution,
-                    engine=settings.engine,
-                    motion_prompt=step["motion"],
-                )
-                if not created.get("id"):
-                    raise HeyGenError(0, "HeyGen did not return a video id for a green-screen plate.")
-                plates.append({"video_id": created["id"], "index": step["index"]})
+            asset_id = api().upload_image(draw_blackboard(steps))
+            created = api().create_video(
+                script_text=script,
+                avatar_id=settings.avatar_id,
+                voice_id=settings.voice_id,
+                title=title,
+                aspect_ratio=settings.aspect_ratio,
+                resolution=settings.resolution,
+                engine=settings.engine,
+                motion_prompt=steps[0]["motion"],
+                remove_background=True,
+                background_asset_id=asset_id,
+            )
         except HeyGenError as exc:
             return jsonify(_render_meta(script, clipped, settings.max_seconds, error=str(exc))), 400
+        video_id = created.get("id")
+        if not video_id:
+            return jsonify(
+                _render_meta(
+                    script,
+                    clipped,
+                    settings.max_seconds,
+                    error="HeyGen did not return a video id.",
+                )
+            ), 400
         job_id = uuid.uuid4().hex
         _write_job(
             settings.output_dir,
@@ -127,7 +135,7 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
                 "id": job_id,
                 "status": "processing",
                 "steps": steps,
-                "plates": plates,
+                "video_id": video_id,
                 "script_text": script,
                 "clipped": clipped,
             },
@@ -136,7 +144,7 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
             {
                 "id": job_id,
                 "status": "processing",
-                "plates": [plate["video_id"] for plate in plates],
+                "video_id": video_id,
                 **_render_meta(script, clipped, settings.max_seconds),
             }
         )
@@ -147,7 +155,7 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
             abort(404)
         job = _read_job(settings.output_dir, video_id)
         if job is not None:
-            return jsonify(_lesson_status(settings, api(), job, assembler or assemble_lesson))
+            return jsonify(_lesson_status(settings, api(), job))
         try:
             video = api().retrieve_video(video_id)
         except HeyGenError as exc:
@@ -178,50 +186,40 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
 
 def _write_review(output_dir: Path, review: dict) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
-def _lesson_status(settings: Settings, client, job: dict, assembler) -> dict:
+def _lesson_status(settings: Settings, client, job: dict) -> dict:
     job_id = job["id"]
     destination = settings.output_dir / f"{job_id}.mp4"
     if job.get("status") == "completed" and destination.is_file():
         return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4"}
     if job.get("status") == "failed":
-        return {"id": job_id, "status": "failed", "failure_message": job.get("error") or "A plate failed."}
-
-    plates = []
-    ready = 0
-    for plate in job["plates"]:
-        try:
-            video = client.retrieve_video(plate["video_id"])
-        except HeyGenError as exc:
-            return {"id": job_id, "status": "failed", "error": str(exc), "failure_message": str(exc)}
-        plates.append(video)
-        status = video.get("status")
-        if status == "failed":
-            message = video.get("failure_message") or "HeyGen marked a plate as failed."
-            job["status"] = "failed"
-            job["error"] = message
-            _write_job(settings.output_dir, job)
-            return {"id": job_id, "status": "failed", "failure_message": message}
-        if status == "completed" and video.get("video_url"):
-            ready += 1
-    if ready < len(job["plates"]):
+        return {"id": job_id, "status": "failed", "failure_message": job.get("error") or "The lesson failed."}
+    video_id = job.get("video_id")
+    if not video_id:
+        return {"id": job_id, "status": "failed", "failure_message": "The lesson has no video."}
+    try:
+        video = client.retrieve_video(video_id)
+    except HeyGenError as exc:
+        return {"id": job_id, "status": "failed", "error": str(exc), "failure_message": str(exc)}
+    status = video.get("status")
+    if status == "failed":
+        message = video.get("failure_message") or "HeyGen marked the lesson as failed."
+        job["status"] = "failed"
+        job["error"] = message
+        _write_job(settings.output_dir, job)
+        return {"id": job_id, "status": "failed", "failure_message": message}
+    if status != "completed" or not video.get("video_url"):
         return {
             "id": job_id,
             "status": "processing",
-            "detail": f"Green-screen plate {ready + 1} of {len(job['plates'])} is still rendering.",
+            "detail": "The lesson is still rendering.",
         }
 
     with _DOWNLOADS:
         if destination.is_file():
             return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4"}
         try:
-            paths = []
-            for plate, video in zip(job["plates"], plates):
-                path = settings.output_dir / f"{plate['video_id']}.mp4"
-                if not path.is_file():
-                    client.download(video["video_url"], path)
-                paths.append(path)
-            assembler(paths, job["steps"], destination)
-        except (HeyGenError, CompositeError, OSError) as exc:
+            client.download(video["video_url"], destination)
+        except (HeyGenError, OSError, RuntimeError) as exc:
             return {"id": job_id, "status": "processing", "detail": str(exc)}
     job["status"] = "completed"
     _write_job(settings.output_dir, job)

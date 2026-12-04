@@ -2,9 +2,9 @@
 
 Expressive Avatars helps educators turn a lesson prompt into a short avatar video. You describe three steps on a blackboard. A BERT model reads the prompt, pulls out the pointing and the blackboard, and writes a short spoken script you can edit. The script is then rendered with a [HeyGen](https://www.heygen.com/) sample avatar.
 
-The current product is a local review tool. It uses Dante, a public HeyGen photo avatar, on the Avatar IV engine. There is no footage upload and no personal avatar to train. Each step is a separate green-screen plate, and the plates share one speech cap of about 10 seconds. After the renders finish, a local hand tracker finds the fingertip and draws that step's line beside it, then keys the avatar onto the blackboard. The pointing hand stays close to the chest. The avatar does not walk, write, demonstrate, or read an equation.
+The current product is a local review tool. It uses Dante, a public HeyGen photo avatar, on the Avatar IV engine. There is no footage upload and no personal avatar to train. The chalk lines are drawn on one blackboard image and sent as the video background, so HeyGen places the avatar on that board. The lesson is about 10 seconds of speech. The pointing arm sweeps from the top line down to the bottom. The avatar does not walk, write, demonstrate, or read an equation.
 
-HeyGen bills each render by the second. Three plates cost about the same as one video of the same total length. There is no watermarked test mode.
+HeyGen bills the render by the second. There is no watermarked test mode.
 
 ## Requirements
 
@@ -29,7 +29,7 @@ python scripts/serve.py
 Open [http://127.0.0.1:5000](http://127.0.0.1:5000). The page has two steps:
 
 1. **Refine the prompt.** Describe the lesson and the actions you want. BERT tokenizes the text, scores actions and objects, and writes a spoken script. The first run downloads `bert-base-uncased`.
-2. **Generate the video.** Edit the script and submit. The page starts one green-screen plate per step, polls until they finish, places each line beside the fingertip, and plays the joined file from `outputs/`. The first composite downloads a small hand-tracking model into `.cache/`.
+2. **Generate the video.** Edit the script and submit. The page uploads the blackboard, starts one render of the avatar on that image, polls until it finishes, and plays the file from `outputs/`.
 
 ## Command line
 
@@ -51,7 +51,7 @@ Settings are read from the environment and from `.env`. See `.env.example` for t
 | `HEYGEN_API_KEY` | API key from HeyGen Developers |
 | `HEYGEN_AVATAR_ID` | Photo avatar look. Default Dante Office 1 |
 | `HEYGEN_VOICE_ID` | That look's default voice |
-| `HEYGEN_ENGINE` | `avatar_iv`. Each scene points at one line on the blackboard |
+| `HEYGEN_ENGINE` | `avatar_iv`. The avatar points from the top line down to the bottom |
 | `HEYGEN_MAX_SECONDS` | Speech cap before the API call. Default `10` |
 | `HEYGEN_BACKGROUND` | Unused by the lesson render. The background is a generated blackboard image |
 | `HEYGEN_ASPECT_RATIO` | `16:9`, `9:16`, `1:1`, `4:5`, `5:4`, or `auto` |

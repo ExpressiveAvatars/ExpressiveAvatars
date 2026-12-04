@@ -74,7 +74,7 @@
 <body>
   <main>
     <h1>Expressive Avatars</h1>
-    <p class="lede">Describe three steps on a blackboard. Each step is a short green-screen plate, and the line is drawn beside the fingertip.</p>
+    <p class="lede">Describe three steps on a blackboard. The chalk lines are part of the background, and the avatar is placed on that board.</p>
 
     <section>
       <h2>1. Lesson prompt</h2>
@@ -89,7 +89,7 @@
 
     <section id="review" hidden>
       <h2>2. Review the script</h2>
-      <p class="meta">Avatar IV photo avatar: <span id="avatar-name">Dante</span>. Each step is its own green-screen plate. The fingertip is found locally and that step's line is drawn beside it. The plates share about <span id="max-seconds">10</span> seconds of speech.</p>
+      <p class="meta">Avatar IV photo avatar: <span id="avatar-name">Dante</span>. The chalk lines are drawn on the blackboard before the render. The lesson is about <span id="max-seconds">10</span> seconds of speech.</p>
       <div id="limitations"></div>
       <p class="meta">Actions and objects</p>
       <ul id="findings"></ul>
@@ -177,8 +177,7 @@
         return;
       }
       const seconds = document.querySelector("#max-seconds").textContent;
-      const plates = Math.max(1, (review.overlay_text || []).length);
-      status.textContent = `Submitting ${plates} green-screen plate(s), about ${seconds} seconds of speech in total. This render spends API credits.`;
+      status.textContent = `Submitting one lesson on the blackboard, about ${seconds} seconds of speech. This render spends API credits.`;
       const response = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -204,8 +203,26 @@
 
     async function poll(id) {
       const status = document.querySelector("#generate-status");
-      const response = await fetch(`/api/videos/${id}`);
-      const body = await response.json();
+      let response;
+      try {
+        response = await fetch(`/api/videos/${id}`);
+      } catch (error) {
+        status.textContent = "The status check could not reach the local server. Retrying.";
+        setTimeout(() => poll(id), 5000);
+        return;
+      }
+      let body;
+      try {
+        body = await response.json();
+      } catch (error) {
+        status.textContent = "The status check failed. Retrying.";
+        setTimeout(() => poll(id), 5000);
+        return;
+      }
+      if (!response.ok && body.error) {
+        status.textContent = body.error;
+        return;
+      }
       if (body.error && body.status !== "completed") {
         status.textContent = body.error;
         return;
