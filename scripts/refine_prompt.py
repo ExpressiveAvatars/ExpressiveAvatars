@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from expressive_avatars.archive import archive_record
 from expressive_avatars.bert_prompt import PromptRejected, get_identifier
 from expressive_avatars.config import Settings
 
@@ -45,6 +46,7 @@ def main() -> int:
     destination = args.out or (settings.output_dir / "review.json")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(review, indent=2) + "\n")
+    archived = archive_record(destination.parent, "review", review)
 
     print(f"Model: {review['model']}")
     print(f"Tokens: {len(review['tokens'])}")
@@ -63,6 +65,7 @@ def main() -> int:
     print("\nSpoken script:\n")
     print(review["script_text"])
     print(f"\nSaved {destination}")
+    print(f"Archived {archived}")
     print(review["limitations"][0])
     return 0
 

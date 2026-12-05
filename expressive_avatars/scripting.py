@@ -22,7 +22,7 @@ _NOT_A_PROP = _BOARD | {"equation", "chalk"}
 
 AVATAR_LIMIT = (
     "The chalk lines are already on the blackboard image sent to HeyGen. "
-    "The arm reaches out and sweeps from the top line to the bottom. "
+    "The right index finger aims at the upper left of the frame, then the middle left, then the lower left. "
     "The avatar does not walk, write, demonstrate, or read an equation."
 )
 
@@ -38,11 +38,18 @@ _STEP_INDEX = {"1": 1, "one": 1, "2": 2, "two": 2, "3": 3, "three": 3}
 # Slow narration, so a clipped script stays within the billed length.
 _WORDS_PER_SECOND = 2.0
 
-# One two-beat gesture for the whole plate. Avatar IV follows a short instruction more reliably
-# than a list of separate points, and the reach has to travel from the top line to the bottom.
+# The gesture comes first. The aim line follows so the two stay separate.
 POINT_MOTION = (
-    "Throw one arm straight out to the side and point with the index finger at the top line, "
-    "then sweep that point down to the bottom line. Energetic, and stay in place."
+    "Right index finger aimed at the upper left of the frame, arm extended to that spot. "
+    "IMPORTANT: Ensure the arm is aimed towards the upper left."
+)
+_MIDDLE_POINT = (
+    "Right index finger aimed at the middle left of the frame, arm extended to that spot. "
+    "IMPORTANT: Ensure the arm is aimed towards the middle left."
+)
+_LOWER_POINT = (
+    "Right index finger aimed at the lower left of the frame, arm extended to that spot. "
+    "IMPORTANT: Ensure the arm is aimed towards the lower left."
 )
 
 
@@ -240,7 +247,6 @@ def lesson_steps(text: str, max_seconds: int = 10) -> tuple[list[dict], bool]:
     steps = []
     for step, words in zip(parsed, bodies):
         body = " ".join(words)
-        motion = POINT_MOTION
         if labeled:
             speech = f"Step {step['index']}. {body}".strip()
             if speech[-1] not in ".!?":
@@ -255,10 +261,24 @@ def lesson_steps(text: str, max_seconds: int = 10) -> tuple[list[dict], bool]:
                 "text": step["text"],
                 "board": board,
                 "speech": speech,
-                "motion": motion,
+                "motion": "",
             }
         )
+    for step, motion in zip(steps, step_motions(len(steps))):
+        step["motion"] = motion
     return steps, clipped
+
+
+def step_motions(count: int) -> list[str]:
+    """One frame height per step. Two steps stop at the middle. One step stays up high."""
+    if count <= 1:
+        return [POINT_MOTION]
+    if count == 2:
+        return [POINT_MOTION, _MIDDLE_POINT]
+    motions = [POINT_MOTION, _MIDDLE_POINT, _LOWER_POINT]
+    if count <= 3:
+        return motions[:count]
+    return motions + [_LOWER_POINT] * (count - 3)
 
 
 def point_motion(actions, objects) -> str:
@@ -270,8 +290,8 @@ def point_motion(actions, objects) -> str:
     target = next((label for label in object_labels if label and label not in _NOT_A_PROP), None)
     if target:
         return (
-            f"Throw one arm straight out to the side and point with the index finger at the {target}, "
-            "then sweep that point across it. Energetic, and stay in place."
+            f"Right index finger aimed at the {target} on the left of the frame, arm extended to that spot. "
+            f"IMPORTANT: Ensure the arm is aimed towards the {target} on the left."
         )
     return POINT_MOTION
 

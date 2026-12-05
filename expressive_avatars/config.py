@@ -82,6 +82,6 @@ class Settings:
             action_threshold=_float("BERT_ACTION_THRESHOLD", 0.42),
             object_threshold=_float("BERT_OBJECT_THRESHOLD", 0.42),
             bert_device=os.getenv("BERT_DEVICE", "cpu").strip() or "cpu",
-            port=_int("PORT", 5000),
+            port=_int("PORT", 5001),
             output_dir=output,
         )

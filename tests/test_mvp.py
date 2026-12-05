@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from expressive_avatars.archive import archive_lesson, archive_record
 from expressive_avatars.bert_prompt import ActionIdentifier
 from expressive_avatars.catalog import ACTIONS
 from expressive_avatars.config import SAMPLE_AVATAR_ID, SAMPLE_VOICE_ID, Settings
@@ -89,15 +91,17 @@ class PromptTests(unittest.TestCase):
         self.assertIn("Step 3. the cradle keeps moving.", review["script_text"])
         self.assertNotIn("I'll write", review["script_text"])
         self.assertNotIn("F = ma", review["script_text"])
-        self.assertEqual(review["direction_notes"][0], review["steps"][0]["motion"])
-        self.assertEqual(review["steps"][0]["motion"], POINT_MOTION)
-        self.assertEqual(review["steps"][1]["motion"], POINT_MOTION)
-        self.assertEqual(review["steps"][2]["motion"], POINT_MOTION)
-        self.assertIn("index finger", POINT_MOTION)
-        self.assertIn("top line", POINT_MOTION)
-        self.assertIn("sweep", POINT_MOTION)
-        self.assertIn("bottom line", POINT_MOTION)
-        self.assertNotIn("close to your chest", POINT_MOTION)
+        motions = [step["motion"] for step in review["steps"]]
+        self.assertEqual(review["direction_notes"], motions)
+        self.assertEqual(
+            motions,
+            [
+                "Right index finger aimed at the upper left of the frame, arm extended to that spot. IMPORTANT: Ensure the arm is aimed towards the upper left.",
+                "Right index finger aimed at the middle left of the frame, arm extended to that spot. IMPORTANT: Ensure the arm is aimed towards the middle left.",
+                "Right index finger aimed at the lower left of the frame, arm extended to that spot. IMPORTANT: Ensure the arm is aimed towards the lower left.",
+            ],
+        )
+        self.assertNotIn("close to your chest", motions[0])
 
     def test_paraphrase_matches_by_embedding(self) -> None:
         sentence = "The instructor approaches the slate and marks the relation."
@@ -161,8 +165,8 @@ class HeyGenTests(unittest.TestCase):
         motion = point_motion([{"label": "point"}], [{"label": "blackboard"}, {"label": "newton's cradle"}])
         self.assertEqual(
             motion,
-            "Throw one arm straight out to the side and point with the index finger at the newton's cradle, "
-            "then sweep that point across it. Energetic, and stay in place.",
+            "Right index finger aimed at the newton's cradle on the left of the frame, arm extended to that spot. "
+            "IMPORTANT: Ensure the arm is aimed towards the newton's cradle on the left.",
         )
         with patch("expressive_avatars.heygen_client.requests.request") as request:
             request.return_value.status_code = 201
@@ -204,16 +208,23 @@ class HeyGenTests(unittest.TestCase):
         self.assertEqual(payload["type"], "studio")
         self.assertEqual(len(payload["scenes"]), 3)
         motions = []
-        for scene in payload["scenes"]:
+        for index, scene in enumerate(payload["scenes"]):
             scene_input = scene["input"]
             self.assertEqual(scene["type"], "avatar_video")
             self.assertEqual(scene_input["engine"], {"type": "avatar_iv"})
-            self.assertEqual(scene_input["expressiveness"], "high")
-            self.assertEqual(scene_input["motion_prompt"], POINT_MOTION)
+            self.assertEqual(scene_input["expressiveness"], POINT_EXPRESSIVENESS)
+            self.assertEqual(scene_input["motion_prompt"], steps[index]["motion"])
             self.assertTrue(scene_input["remove_background"])
             self.assertEqual(scene_input["background"]["source"]["asset_id"], "asset-1")
             motions.append(scene_input["motion_prompt"])
-        self.assertEqual(len(motions), 3)
+        self.assertEqual(
+            motions,
+            [
+                "Right index finger aimed at the upper left of the frame, arm extended to that spot. IMPORTANT: Ensure the arm is aimed towards the upper left.",
+                "Right index finger aimed at the middle left of the frame, arm extended to that spot. IMPORTANT: Ensure the arm is aimed towards the middle left.",
+                "Right index finger aimed at the lower left of the frame, arm extended to that spot. IMPORTANT: Ensure the arm is aimed towards the lower left.",
+            ],
+        )
 
     def test_plate_is_a_green_screen(self) -> None:
         with patch("expressive_avatars.heygen_client.requests.request") as request:
@@ -231,7 +242,7 @@ class HeyGenTests(unittest.TestCase):
         self.assertEqual(payload["type"], "avatar")
         self.assertEqual(payload["background"], {"type": "color", "value": PLATE_GREEN})
         self.assertTrue(payload["remove_background"])
-        self.assertEqual(payload["expressiveness"], "high")
+        self.assertEqual(payload["expressiveness"], POINT_EXPRESSIVENESS)
         self.assertEqual(payload["script"], "Step 1. Momentum.")
 
     def test_board_image_is_the_background(self) -> None:
@@ -417,7 +428,7 @@ class WebTests(unittest.TestCase):
             action_threshold=0.35,
             object_threshold=0.35,
             bert_device="cpu",
-            port=5000,
+            port=5001,
             output_dir=directory,
         )
 
@@ -446,10 +457,9 @@ class WebTests(unittest.TestCase):
                 self.uploaded = image
                 return "asset-1"
 
-            def create_video(self, **kwargs):
+            def create_lesson(self, **kwargs):
                 self.calls.append(kwargs)
                 self.created = dict(kwargs)
-                self.created["script_text"] = kwargs["script_text"]
                 return {"id": f"plate-{len(self.calls)}", "status": "waiting"}
 
             def retrieve_video(self, video_id: str) -> dict:
@@ -500,13 +510,12 @@ class WebTests(unittest.TestCase):
             self.assertEqual(body["video_id"], "plate-1")
             self.assertNotIn("plates", body)
             self.assertEqual(len(client.calls), 1)
-            self.assertEqual(client.created["script_text"], "Hello from the edited script.")
+            self.assertEqual(client.created["steps"][0]["speech"], "Hello from the edited script.")
             self.assertEqual(client.created["avatar_id"], SAMPLE_AVATAR_ID)
             self.assertEqual(client.created["voice_id"], SAMPLE_VOICE_ID)
             self.assertEqual(client.created["engine"], "avatar_iv")
-            self.assertEqual(client.created["motion_prompt"], POINT_MOTION)
-            self.assertEqual(client.created["background_asset_id"], "asset-1")
-            self.assertTrue(client.created["remove_background"])
+            self.assertEqual(client.created["steps"][0]["motion"], POINT_MOTION)
+            self.assertEqual(client.created["asset_id"], "asset-1")
             self.assertTrue(client.uploaded.startswith(b"\x89PNG"))
             self.assertNotIn(b"green-screen", page.data)
 
@@ -521,10 +530,18 @@ class WebTests(unittest.TestCase):
             self.assertEqual(triple.status_code, 200)
             self.assertEqual(len(client.calls), 2)
             self.assertEqual(triple.get_json()["video_id"], "plate-2")
-            self.assertIn("Step 1. momentum is mass times velocity.", client.created["script_text"])
-            self.assertIn("Step 2. force changes momentum.", client.created["script_text"])
-            self.assertIn("Step 3. the cradle keeps moving.", client.created["script_text"])
-            self.assertEqual(client.created["motion_prompt"], POINT_MOTION)
+            speeches = [step["speech"] for step in client.created["steps"]]
+            self.assertIn("Step 1. momentum is mass times velocity.", speeches[0])
+            self.assertIn("Step 2. force changes momentum.", speeches[1])
+            self.assertIn("Step 3. the cradle keeps moving.", speeches[2])
+            self.assertEqual(
+                [step["motion"] for step in client.created["steps"]],
+                [
+                    "Right index finger aimed at the upper left of the frame, arm extended to that spot. IMPORTANT: Ensure the arm is aimed towards the upper left.",
+                    "Right index finger aimed at the middle left of the frame, arm extended to that spot. IMPORTANT: Ensure the arm is aimed towards the middle left.",
+                    "Right index finger aimed at the lower left of the frame, arm extended to that spot. IMPORTANT: Ensure the arm is aimed towards the lower left.",
+                ],
+            )
 
             long_script = " ".join(f"word{index}" for index in range(40))
             clipped = http.post(
@@ -533,8 +550,44 @@ class WebTests(unittest.TestCase):
             )
             self.assertEqual(clipped.status_code, 200)
             self.assertTrue(clipped.get_json()["clipped"])
-            self.assertEqual(len(client.created["script_text"].rstrip(".").split()), 20)
+            self.assertEqual(len(client.created["steps"][0]["speech"].rstrip(".").split()), 20)
             self.assertTrue((Path(directory) / "review.json").is_file())
+            history = Path(directory) / "history"
+            reviews = sorted(history.glob("*-review.json"))
+            lessons = sorted(history.glob("*-lesson.mp4"))
+            self.assertEqual(len(reviews), 4)
+            self.assertEqual(len(lessons), 1)
+            self.assertTrue(reviews[0].name[:19] <= reviews[-1].name[:19])
+            note = json.loads(lessons[0].with_suffix(".json").read_text())
+            self.assertIn("saved_at", note)
+            self.assertEqual(note["file"], lessons[0].name)
+            self.assertEqual(note["script_text"], "Hello from the edited script.")
+            self.assertEqual(note["video_id"], "plate-1")
+            self.assertEqual(note["motion"], POINT_MOTION)
+            again = http.get(f"/api/videos/{body['id']}")
+            self.assertEqual(again.status_code, 200)
+            self.assertEqual(len(list(history.glob("*-lesson.mp4"))), 1)
+
+
+class ArchiveTests(unittest.TestCase):
+    def test_same_second_keeps_both_copies(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            source = folder / "lesson.mp4"
+            source.write_bytes(b"mp4")
+            with patch("expressive_avatars.archive.timestamp", return_value="2026-12-04T17-58-00"):
+                first = archive_lesson(folder, source, {"script_text": "First.", "motion": "Point."})
+                second = archive_lesson(folder, source, {"script_text": "Second.", "motion": "Point lower."})
+                review = archive_record(folder, "review", {"script_text": "Notes."})
+            self.assertEqual(first.name, "2026-12-04T17-58-00-lesson.mp4")
+            self.assertEqual(second.name, "2026-12-04T17-58-00-2-lesson.mp4")
+            self.assertEqual(first.read_bytes(), b"mp4")
+            sidecar = json.loads(second.with_suffix(".json").read_text())
+            self.assertEqual(sidecar["script_text"], "Second.")
+            self.assertEqual(sidecar["file"], second.name)
+            self.assertTrue(sidecar["saved_at"])
+            self.assertEqual(review.name, "2026-12-04T17-58-00-review.json")
+            self.assertEqual(json.loads(review.read_text())["script_text"], "Notes.")
 
 
 if __name__ == "__main__":

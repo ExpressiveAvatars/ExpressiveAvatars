@@ -16,6 +16,7 @@ from expressive_avatars.blackboard import (
     BODY_COLOR,
     BODY_SIZE,
     FALLBACK_SLOTS,
+    BOARD_COLOR,
     HEADING_COLOR,
     TITLE_SIZE,
     chalk_font,
@@ -104,7 +105,7 @@ def draw_lesson_board(
     fingertips: list[tuple[float, float] | None] | None,
 ) -> bytes:
     """One full-frame blackboard. Each line sits beside the fingertip from its part of the clip."""
-    image = Image.new("RGB", (WIDTH, HEIGHT), "#16332c")
+    image = Image.new("RGB", (WIDTH, HEIGHT), BOARD_COLOR)
     draw = ImageDraw.Draw(image)
     draw.rectangle((24, 24, WIDTH - 24, HEIGHT - 24), outline="#d7c7a1", width=8)
     title_font = chalk_font(TITLE_SIZE)

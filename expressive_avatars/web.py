@@ -10,6 +10,7 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, render_template, request, send_from_directory
 
+from expressive_avatars.archive import archive_lesson, archive_record, now_iso
 from expressive_avatars.bert_prompt import PromptRejected, get_identifier
 from expressive_avatars.blackboard import draw_blackboard
 from expressive_avatars.config import Settings
@@ -104,17 +105,15 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
         title = payload.get("title") or video_title(original)
         try:
             asset_id = api().upload_image(draw_blackboard(steps))
-            created = api().create_video(
-                script_text=script,
+            created = api().create_lesson(
+                steps=steps,
                 avatar_id=settings.avatar_id,
                 voice_id=settings.voice_id,
                 title=title,
+                asset_id=asset_id,
                 aspect_ratio=settings.aspect_ratio,
                 resolution=settings.resolution,
                 engine=settings.engine,
-                motion_prompt=steps[0]["motion"],
-                remove_background=True,
-                background_asset_id=asset_id,
             )
         except HeyGenError as exc:
             return jsonify(_render_meta(script, clipped, settings.max_seconds, error=str(exc))), 400
@@ -169,6 +168,11 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
                         api().download(download_url, destination)
                     except HeyGenError as exc:
                         return jsonify({"error": str(exc), "id": video_id, "status": "completed"}), 502
+                    archive_lesson(
+                        settings.output_dir,
+                        destination,
+                        {"video_id": video_id, "status": video.get("status")},
+                    )
             video = dict(video)
             video["local_url"] = f"/downloads/{video_id}.mp4"
         return jsonify(video)
@@ -184,8 +188,6 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
     return app
 
 
-def _write_review(output_dir: Path, review: dict) -> None:
-    output_dir.mkdir(parents=True, exist_ok=True)
 def _lesson_status(settings: Settings, client, job: dict) -> dict:
     job_id = job["id"]
     destination = settings.output_dir / f"{job_id}.mp4"
@@ -221,7 +223,9 @@ def _lesson_status(settings: Settings, client, job: dict) -> dict:
             client.download(video["video_url"], destination)
         except (HeyGenError, OSError, RuntimeError) as exc:
             return {"id": job_id, "status": "processing", "detail": str(exc)}
+        archive_lesson(settings.output_dir, destination, _lesson_meta(job))
     job["status"] = "completed"
+    job["saved_at"] = now_iso()
     _write_job(settings.output_dir, job)
     return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4"}
 
@@ -243,9 +247,24 @@ def _read_job(output_dir: Path, job_id: str) -> dict | None:
     return json.loads(path.read_text())
 
 
+def _lesson_meta(job: dict) -> dict:
+    steps = job.get("steps") or []
+    motion = ""
+    if steps and isinstance(steps[0], dict):
+        motion = steps[0].get("motion") or ""
+    return {
+        "job_id": job.get("id"),
+        "video_id": job.get("video_id"),
+        "script_text": job.get("script_text"),
+        "motion": motion,
+        "steps": steps,
+    }
+
+
 def _write_review(output_dir: Path, review: dict) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "review.json").write_text(json.dumps(review, indent=2) + "\n")
+    archive_record(output_dir, "review", review)
 
 
 def _render_meta(script: str, clipped: bool, max_seconds: int, error: str | None = None) -> dict:

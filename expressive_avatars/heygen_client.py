@@ -12,7 +12,7 @@ import requests
 API_ROOT = "https://api.heygen.com"
 TERMINAL_FAILURES = {"failed"}
 PLATE_GREEN = "#00FF00"
-# Photo avatars default to a small range. Pointing at a line needs the full reach.
+# High is the wide reach. Medium kept the last lesson to a small finger lift.
 POINT_EXPRESSIVENESS = "high"
 _HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 

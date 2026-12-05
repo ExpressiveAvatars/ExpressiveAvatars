@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from expressive_avatars.archive import archive_lesson
 from expressive_avatars.blackboard import draw_blackboard
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
@@ -61,7 +62,9 @@ def main() -> int:
     print("Pointing:")
     for step in steps:
         print(f"  - {step['board']}")
-    print(f"Motion: {steps[0]['motion']}")
+    print("Motion:")
+    for step in steps:
+        print(f"  Step {step['index']}: {step['motion']}")
     print("\nSpoken script:\n")
     print(script)
 
@@ -78,17 +81,15 @@ def main() -> int:
     settings.output_dir.mkdir(parents=True, exist_ok=True)
     try:
         asset_id = client.upload_image(draw_blackboard(steps))
-        created = client.create_video(
-            script_text=script,
+        created = client.create_lesson(
+            steps=steps,
             avatar_id=settings.avatar_id,
             voice_id=settings.voice_id,
             title=video_title(original),
+            asset_id=asset_id,
             aspect_ratio=settings.aspect_ratio,
             resolution=settings.resolution,
             engine=settings.engine,
-            motion_prompt=steps[0]["motion"],
-            remove_background=True,
-            background_asset_id=asset_id,
         )
         video_id = created.get("id")
         if not video_id:
@@ -107,11 +108,23 @@ def main() -> int:
         )
         destination = settings.output_dir / "lesson.mp4"
         client.download(finished["video_url"], destination)
+        archived = archive_lesson(
+            settings.output_dir,
+            destination,
+            {
+                "video_id": video_id,
+                "original_prompt": original,
+                "script_text": script,
+                "motion": steps[0]["motion"],
+                "steps": steps,
+            },
+        )
     except HeyGenError as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
     print(f"Saved {destination}")
+    print(f"Archived {archived}")
     return 0
 
 

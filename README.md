@@ -26,7 +26,7 @@ Open `.env` and set `HEYGEN_API_KEY`. The sample avatar and voice are already fi
 python scripts/serve.py
 ```
 
-Open [http://127.0.0.1:5000](http://127.0.0.1:5000). The page has two steps:
+Open [http://127.0.0.1:5001](http://127.0.0.1:5001). The page has two steps:
 
 1. **Refine the prompt.** Describe the lesson and the actions you want. BERT tokenizes the text, scores actions and objects, and writes a spoken script. The first run downloads `bert-base-uncased`.
 2. **Generate the video.** Edit the script and submit. The page uploads the blackboard, starts one render of the avatar on that image, polls until it finishes, and plays the file from `outputs/`.
@@ -58,7 +58,7 @@ Settings are read from the environment and from `.env`. See `.env.example` for t
 | `HEYGEN_RESOLUTION` | `720p` or `1080p`. Default `1080p` |
 | `BERT_MODEL` | Hugging Face checkpoint. Default `bert-base-uncased` |
 | `BERT_DEVICE` | `cpu`, `cuda`, or `mps` |
-| `PORT` | Local server port. Default `5000` |
+| `PORT` | Local server port. Default `5001` |
 | `OUTPUT_DIR` | Review JSON and downloaded videos. Default `outputs` |
 
 ## Tests
