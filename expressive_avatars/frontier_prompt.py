@@ -168,7 +168,7 @@ class FrontierPrompter:
         except requests.RequestException as exc:
             raise FrontierPromptError(f"Claude request failed: {exc}") from exc
         if response.status_code >= 400:
-            raise FrontierPromptError(f"Claude request failed: Anthropic API returned HTTP {response.status_code}.")
+            raise FrontierPromptError(api_error_message(response))
         try:
             body = response.json()
         except ValueError as exc:
@@ -329,6 +329,32 @@ class FrontierPrompter:
         }
 
 
+def api_error_message(response) -> str:
+    """Anthropic's own reason for a failed call, so a 400 says what was wrong instead of just its code."""
+    status = response.status_code
+    detail = ""
+    try:
+        body = response.json()
+        error = body.get("error") if isinstance(body, dict) else None
+        if isinstance(error, dict):
+            detail = str(error.get("message") or error.get("type") or "")
+    except ValueError:
+        detail = ""
+    if not detail:
+        detail = (getattr(response, "text", "") or "").strip()[:200]
+    detail = detail.rstrip(". ")
+    lowered = detail.lower()
+    hint = ""
+    if "credit balance" in lowered:
+        hint = " Add API credits at console.anthropic.com (Plans & Billing). A Claude.ai subscription does not pay for API calls."
+    elif status == 401 or "x-api-key" in lowered or "authentication" in lowered:
+        hint = " Check ANTHROPIC_API_KEY in .env."
+    elif status == 404 or "model" in lowered:
+        hint = " Check ANTHROPIC_MODEL in .env."
+    message = f"Claude request failed (HTTP {status})"
+    return f"{message}: {detail}.{hint}" if detail else f"{message}.{hint}"
+
+
 _ACTION_LINE = re.compile(r"^\s*(?:step\s*)?(\d)\s*[:.)-]\s*(.+)$", re.IGNORECASE)
 
 
@@ -363,5 +389,6 @@ __all__ = [
     "SuggestedActionList",
     "VideoPromptPlan",
     "VideoStepPlan",
+    "api_error_message",
     "steps_from_actions",
 ]

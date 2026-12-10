@@ -147,6 +147,20 @@ class FrontierPromptTests(unittest.TestCase):
         with self.assertRaises(FrontierPromptError):
             FrontierPrompter("key", session=Down()).expand_description("momentum")
 
+    def test_api_error_shows_anthropics_reason(self) -> None:
+        reason = "Your credit balance is too low to access the Anthropic API."
+
+        class Broke:
+            def post(self, *args, **kwargs):
+                return _Response(400, {"type": "error", "error": {"type": "invalid_request_error", "message": reason}})
+
+        with self.assertRaises(FrontierPromptError) as caught:
+            FrontierPrompter("key", session=Broke()).expand_description("momentum")
+        message = str(caught.exception)
+        self.assertIn("HTTP 400", message)
+        self.assertIn(reason.rstrip("."), message)
+        self.assertIn("console.anthropic.com", message)
+
     def test_missing_anthropic_key_raises_without_network(self) -> None:
         session = FakeClaudeSession([])
         for key in ("", "your-anthropic-api-key-here"):

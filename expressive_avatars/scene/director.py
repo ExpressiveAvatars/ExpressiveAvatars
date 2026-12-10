@@ -91,7 +91,7 @@ class SceneDirector:
             return fallback_plan(
                 steps,
                 labels,
-                note=f"The scene director call failed ({type(exc).__name__}), so the offline rules were used.",
+                note=f"The scene director call failed ({exc}), so the offline rules were used.",
             )
 
     def build_message(self, steps: list[dict], object_labels: list[str], prompt: str) -> str:
@@ -122,7 +122,9 @@ class SceneDirector:
             timeout=self.timeout,
         )
         if response.status_code >= 400:
-            raise requests.HTTPError(f"Anthropic API returned HTTP {response.status_code}.")
+            from expressive_avatars.frontier_prompt import api_error_message
+
+            raise requests.HTTPError(api_error_message(response))
         body = response.json()
         text = "".join(
             block.get("text", "") for block in body.get("content", []) if block.get("type") == "text"
