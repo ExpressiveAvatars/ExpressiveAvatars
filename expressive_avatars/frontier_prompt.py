@@ -12,17 +12,19 @@ scripting.step_motions (upper left, middle left, lower left), because free-writt
 prompts drifted back to small gestures held at the chest. A motion the user types in the review
 step is kept as written.
 
-Structured output uses forced tool use: the reply must be a call to one tool whose input schema
-is the pydantic model below, and pydantic validates it again before anything is returned.
+Structured output is plain JSON: the system prompt carries the pydantic model's JSON schema, the
+reply text is parsed, and pydantic validates it before anything is returned. Forced tool use is
+avoided because some models reject tool_choice "tool".
 """
 
 from __future__ import annotations
 
+import json
 import re
 from typing import TypeVar
 
 import requests
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from expressive_avatars.scripting import (
     AVATAR_LIMIT,
@@ -135,12 +137,42 @@ class FrontierPrompter:
         schema_model: type[SchemaT],
         max_tokens: int = 1500,
     ) -> SchemaT:
+        """Ask for one JSON object matching `schema_model`, then validate it.
+
+        No tool use: some models reject a forced tool_choice. The schema goes in the system
+        prompt, the reply text is parsed, and pydantic validates it. A reply that does not parse
+        or validate gets one retry with the error, then the call fails.
+        """
         if not self.enabled:
             raise FrontierPromptError(
                 "ANTHROPIC_API_KEY is empty. Add your Anthropic API key to .env to use the Claude prompt stages, "
                 "or type the description and pointing steps yourself."
             )
-        tool_name = f"submit_{_snake(schema_model.__name__)}"
+        system = (
+            f"{instructions}\n\n{_DATA_RULE}\n\n"
+            "Reply with exactly one JSON object and nothing else: no markdown fences, no commentary. "
+            "It must match this JSON schema:\n"
+            f"{json.dumps(schema_model.model_json_schema(), separators=(',', ':'))}"
+        )
+        messages: list[dict] = [{"role": "user", "content": user_input}]
+        problem = ""
+        for _attempt in range(2):
+            text = self._send(system, messages, max_tokens)
+            try:
+                return schema_model.model_validate(parse_json_object(text))
+            except (ValueError, ValidationError) as exc:
+                problem = str(exc).splitlines()[0][:300]
+                messages = messages[:1] + [
+                    {"role": "assistant", "content": text or "(empty)"},
+                    {
+                        "role": "user",
+                        "content": f"That reply was not valid for the schema ({problem}). "
+                        "Reply again with only the corrected JSON object.",
+                    },
+                ]
+        raise FrontierPromptError(f"Claude returned invalid structured output: {problem}")
+
+    def _send(self, system: str, messages: list[dict], max_tokens: int) -> str:
         try:
             response = self._post(
                 API_URL,
@@ -152,16 +184,8 @@ class FrontierPrompter:
                 json={
                     "model": self.model,
                     "max_tokens": max_tokens,
-                    "system": f"{instructions}\n\n{_DATA_RULE}",
-                    "messages": [{"role": "user", "content": user_input}],
-                    "tools": [
-                        {
-                            "name": tool_name,
-                            "description": f"Submit the {schema_model.__name__} result.",
-                            "input_schema": schema_model.model_json_schema(),
-                        }
-                    ],
-                    "tool_choice": {"type": "tool", "name": tool_name},
+                    "system": system,
+                    "messages": messages,
                 },
                 timeout=self.timeout,
             )
@@ -173,20 +197,11 @@ class FrontierPrompter:
             body = response.json()
         except ValueError as exc:
             raise FrontierPromptError("Claude returned a response that was not JSON.") from exc
-        tool_input = next(
-            (
-                block.get("input")
-                for block in body.get("content") or []
-                if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == tool_name
-            ),
-            None,
-        )
-        if not isinstance(tool_input, dict):
-            raise FrontierPromptError("Claude returned no structured result.")
-        try:
-            return schema_model.model_validate(tool_input)
-        except Exception as exc:
-            raise FrontierPromptError(f"Claude returned invalid structured output: {exc}") from exc
+        return "".join(
+            block.get("text", "")
+            for block in body.get("content") or []
+            if isinstance(block, dict) and block.get("type") == "text"
+        ).strip()
 
     def expand_description(self, brief: str) -> dict:
         """Stage 1: Expand a brief topic or rough idea into a detailed educational video description."""
@@ -329,6 +344,15 @@ class FrontierPrompter:
         }
 
 
+def parse_json_object(text: str):
+    """The first JSON object in a model reply, even if it was wrapped in fences or prose."""
+    start = (text or "").find("{")
+    end = (text or "").rfind("}")
+    if start == -1 or end <= start:
+        raise ValueError("The reply had no JSON object.")
+    return json.loads(text[start : end + 1])
+
+
 def api_error_message(response) -> str:
     """Anthropic's own reason for a failed call, so a 400 says what was wrong instead of just its code."""
     status = response.status_code
@@ -349,7 +373,7 @@ def api_error_message(response) -> str:
         hint = " Add API credits at console.anthropic.com (Plans & Billing). A Claude.ai subscription does not pay for API calls."
     elif status == 401 or "x-api-key" in lowered or "authentication" in lowered:
         hint = " Check ANTHROPIC_API_KEY in .env."
-    elif status == 404 or "model" in lowered:
+    elif status == 404 or "not_found" in lowered:
         hint = " Check ANTHROPIC_MODEL in .env."
     message = f"Claude request failed (HTTP {status})"
     return f"{message}: {detail}.{hint}" if detail else f"{message}.{hint}"
@@ -377,10 +401,6 @@ def steps_from_actions(actions_text: str) -> list[dict]:
     return steps
 
 
-def _snake(name: str) -> str:
-    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
-
-
 __all__ = [
     "DetailedDescription",
     "FrontierPromptError",
@@ -390,5 +410,6 @@ __all__ = [
     "VideoPromptPlan",
     "VideoStepPlan",
     "api_error_message",
+    "parse_json_object",
     "steps_from_actions",
 ]

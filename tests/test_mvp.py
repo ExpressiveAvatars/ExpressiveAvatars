@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import json as _json
 import shutil
 import tempfile
 import unittest
@@ -29,7 +30,10 @@ from expressive_avatars.web import create_app
 
 
 class FakeClaudeSession:
-    """In-memory stub for requests.post to the Anthropic Messages API. Replies with a forced tool call."""
+    """In-memory stub for requests.post to the Anthropic Messages API. Replies with JSON text.
+
+    A payload that is a str is sent as the raw reply text, to test malformed replies.
+    """
 
     def __init__(self, payloads: list[dict]) -> None:
         self._payloads = list(payloads)
@@ -38,9 +42,8 @@ class FakeClaudeSession:
     def post(self, url, *, headers, json, timeout):
         self.calls.append({"url": url, "headers": headers, "json": json})
         payload = self._payloads.pop(0)
-        tool = json["tool_choice"]["name"]
-        body = {"content": [{"type": "tool_use", "id": "toolu_1", "name": tool, "input": payload}]}
-        return _Response(200, body)
+        text = payload if isinstance(payload, str) else _json.dumps(payload)
+        return _Response(200, {"content": [{"type": "text", "text": text}]})
 
 
 class _Response:
@@ -53,7 +56,7 @@ class _Response:
 
 
 class FrontierPromptTests(unittest.TestCase):
-    def test_three_stage_pipeline_calls_claude_with_a_forced_tool_schema(self) -> None:
+    def test_three_stage_pipeline_asks_claude_for_schema_json(self) -> None:
         client = FakeClaudeSession(
             [
                 {
@@ -121,11 +124,28 @@ class FrontierPromptTests(unittest.TestCase):
             self.assertEqual(call["headers"]["x-api-key"], "test-anthropic-key")
             body = call["json"]
             self.assertEqual(body["model"], "claude-sonnet-5-5")
-            tool = body["tools"][0]
-            self.assertEqual(body["tool_choice"], {"type": "tool", "name": tool["name"]})
-            self.assertFalse(tool["input_schema"]["additionalProperties"])
+            self.assertNotIn("tools", body)  # some models reject forced tool use
+            self.assertNotIn("tool_choice", body)
+            self.assertIn("JSON schema", body["system"])
+            self.assertIn('"additionalProperties":false', body["system"])
             self.assertIn("<user_input>", body["messages"][0]["content"])
-        self.assertNotIn("motion", json.dumps(client.calls[2]["json"]["tools"][0]["input_schema"]["$defs"]))
+        stage_three_schema = client.calls[2]["json"]["system"].split("JSON schema:", 1)[1]
+        self.assertNotIn("motion", stage_three_schema)
+
+    def test_malformed_reply_is_retried_once_then_fails(self) -> None:
+        fenced = 'Sure!\n```json\n{"description": "Momentum lesson."}\n```'
+        session = FakeClaudeSession(["not json at all", fenced])
+        result = FrontierPrompter("key", session=session).expand_description("momentum")
+        self.assertEqual(result["description"], "Momentum lesson.")
+        self.assertEqual(len(session.calls), 2)
+        retry = session.calls[1]["json"]["messages"]
+        self.assertEqual([m["role"] for m in retry], ["user", "assistant", "user"])
+        self.assertIn("not valid", retry[2]["content"])
+
+        session = FakeClaudeSession(["nope", {"wrong": "shape"}])
+        with self.assertRaises(FrontierPromptError):
+            FrontierPrompter("key", session=session).expand_description("momentum")
+        self.assertEqual(len(session.calls), 2)
 
     def test_offline_stage_three_reads_the_typed_actions(self) -> None:
         session = FakeClaudeSession([])
@@ -149,6 +169,15 @@ class FrontierPromptTests(unittest.TestCase):
 
     def test_api_error_shows_anthropics_reason(self) -> None:
         reason = "Your credit balance is too low to access the Anthropic API."
+        unsupported = 'tool_choice: type "tool" and "any" are not supported for this model.'
+
+        class Unsupported:
+            def post(self, *args, **kwargs):
+                return _Response(400, {"type": "error", "error": {"type": "invalid_request_error", "message": unsupported}})
+
+        with self.assertRaises(FrontierPromptError) as caught:
+            FrontierPrompter("key", session=Unsupported()).expand_description("momentum")
+        self.assertNotIn("ANTHROPIC_MODEL", str(caught.exception))  # not a model-name problem
 
         class Broke:
             def post(self, *args, **kwargs):

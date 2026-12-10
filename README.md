@@ -68,7 +68,7 @@ The demo draws a stand-in avatar on a green screen that reaches toward the upper
 
 | Piece | File | What it does |
 | --- | --- | --- |
-| Prompt stages | `frontier_prompt.py` | Three Claude calls with forced tool use for structured output. Offline stage 3 reads typed steps. |
+| Prompt stages | `frontier_prompt.py` | Three Claude calls that return JSON matching a schema, validated with pydantic and retried once if malformed. Offline stage 3 reads typed steps. |
 | Script and motion | `scripting.py` | Word budget, step parsing, prompt filter, and the expressive pointing motions. |
 | HeyGen | `heygen_client.py` | Green-screen plates at `high` expressiveness, polling, and downloads. |
 | Scene director | `scene/director.py`, `scene/plan.py` | One Claude call plans titles, lines, and props. The plan is validated before anything is drawn. |
