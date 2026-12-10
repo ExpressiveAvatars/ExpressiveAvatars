@@ -16,6 +16,8 @@ DEFAULT_ENGINE = "avatar_iv"
 DEFAULT_MAX_SECONDS = 10
 DEFAULT_BACKGROUND = "#f7f4ee"
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
+# 5000 is taken by AirPlay Receiver on recent macOS.
+DEFAULT_PORT = 5001
 
 try:
     from dotenv import load_dotenv
@@ -69,13 +71,10 @@ class Settings:
     resolution: str
     poll_seconds: int
     timeout_seconds: int
-    bert_model: str
-    action_threshold: float
-    object_threshold: float
-    bert_device: str
     port: int
     output_dir: Path
-    # Scene integration (background prototype). The defaults keep older callers working.
+    # One Anthropic key runs the three prompt stages and the scene director. Without it the
+    # prompt stages accept typed text and the scene director uses its offline rules.
     anthropic_api_key: str = ""
     anthropic_model: str = DEFAULT_ANTHROPIC_MODEL
     scene_integration: bool = True
@@ -98,11 +97,7 @@ class Settings:
             resolution=os.getenv("HEYGEN_RESOLUTION", "1080p").strip() or "1080p",
             poll_seconds=_int("HEYGEN_POLL_SECONDS", 10),
             timeout_seconds=_int("HEYGEN_TIMEOUT_SECONDS", 900),
-            bert_model=os.getenv("BERT_MODEL", "bert-base-uncased").strip() or "bert-base-uncased",
-            action_threshold=_float("BERT_ACTION_THRESHOLD", 0.42),
-            object_threshold=_float("BERT_OBJECT_THRESHOLD", 0.42),
-            bert_device=os.getenv("BERT_DEVICE", "cpu").strip() or "cpu",
-            port=_int("PORT", 5000),
+            port=_int("PORT", DEFAULT_PORT),
             output_dir=output,
             anthropic_api_key=_env("ANTHROPIC_API_KEY"),
             anthropic_model=os.getenv("ANTHROPIC_MODEL", DEFAULT_ANTHROPIC_MODEL).strip() or DEFAULT_ANTHROPIC_MODEL,

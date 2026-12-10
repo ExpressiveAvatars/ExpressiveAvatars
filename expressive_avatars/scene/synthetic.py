@@ -1,6 +1,9 @@
 """A stand-in avatar on a green screen, so the scene pipeline can run without HeyGen credits.
 
-The figure is a plain illustration with a raised pointing arm and a moving mouth. It is drawn
+The figure is a plain illustration with a pointing arm and a moving mouth. `aim` stands in for
+the expressive point from the motions prototype: the arm reaches out toward the upper, middle,
+or lower part of the board. With no aim the arm is raised beside the head, as in the first
+scene prototype. It is drawn
 at 2x and scaled down so its edges blend with the green, and encoded with H.264 like a real
 plate, which gives the keyer the same soft edges and color noise it will see from HeyGen.
 It is only for tests and the offline demo. It is not an avatar and is never sent anywhere.
@@ -21,7 +24,17 @@ HAIR = (54, 38, 30)
 SHIRT = (40, 66, 118)
 
 
-def draw_frame(width: int, height: int, t: float, side: str = "left") -> tuple[Image.Image, tuple[float, float]]:
+# Elbow, wrist, and fingertip heights (1080p pixels) for an arm extended toward the board.
+_REACH = {
+    "upper": (520, 410, 350),
+    "middle": (640, 610, 600),
+    "lower": (760, 800, 840),
+}
+
+
+def draw_frame(
+    width: int, height: int, t: float, side: str = "left", aim: str | None = None
+) -> tuple[Image.Image, tuple[float, float]]:
     """One frame, plus the fingertip position in 0..1 coordinates. `side` is the pointing arm."""
     ss = 2
     W, H = width * ss, height * ss
@@ -54,9 +67,15 @@ def draw_frame(width: int, height: int, t: float, side: str = "left") -> tuple[I
     # Pointing arm: shoulder to elbow to wrist, then a raised index finger.
     sway = 6 * bob
     shoulder = pt(s * 200, 610)
-    elbow = pt(s * 300, 780)
-    wrist = pt(s * 322, 560 + sway)
-    finger = pt(s * 342, 470 + sway)
+    if aim in _REACH:
+        ey, wy, fy = _REACH[aim]
+        elbow = pt(s * 360, ey + sway / 2)
+        wrist = pt(s * 500, wy + sway)
+        finger = pt(s * 575, fy + sway + (fy - wy) * 0.1)
+    else:
+        elbow = pt(s * 300, 780)
+        wrist = pt(s * 322, 560 + sway)
+        finger = pt(s * 342, 470 + sway)
     width_arm = int(70 * u * ss)
     d.line((*shoulder, *elbow), fill=SHIRT, width=width_arm)
     d.line((*elbow, *wrist), fill=SHIRT, width=width_arm)
@@ -76,6 +95,7 @@ def make_plate(
     height: int = 1080,
     fps: int = 25,
     side: str = "left",
+    aim: str | None = None,
 ) -> tuple[float, float]:
     """Write a green-screen mp4 with silent audio. Returns the fingertip in 0..1 coordinates."""
     if shutil.which("ffmpeg") is None:
@@ -95,7 +115,7 @@ def make_plate(
     tip = (0.5, 0.5)
     try:
         for i in range(int(seconds * fps)):
-            frame, point = draw_frame(width, height, i / fps, side)
+            frame, point = draw_frame(width, height, i / fps, side, aim)
             if i == 0:
                 tip = point
             process.stdin.write(frame.tobytes())

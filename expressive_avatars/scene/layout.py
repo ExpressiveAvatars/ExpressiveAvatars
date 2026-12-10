@@ -27,10 +27,53 @@ class Footprint:
     y0: int
     x1: int
     y1: int
+    # Where the avatar stands, row by row, at sample resolution. The bounding box alone treats an
+    # outstretched arm as a solid wall, which pushed the text under the arm. With the mask, text
+    # can sit beyond the fingertip and in the free board above or below the arm.
+    mask: np.ndarray | None = field(default=None, repr=False, compare=False)
+    frame_width: int = 0
+    frame_height: int = 0
 
     @property
     def center_x(self) -> float:
         return (self.x0 + self.x1) / 2
+
+    def _rows(self, y0: float, y1: float) -> np.ndarray | None:
+        if self.mask is None or not self.frame_height:
+            return None
+        sh = self.mask.shape[0]
+        r0 = max(0, int(math.floor(y0 / self.frame_height * sh)))
+        r1 = min(sh, int(math.ceil(y1 / self.frame_height * sh)))
+        return self.mask[r0:max(r0, r1)]
+
+    def edge(self, side: str, y0: float, y1: float) -> float:
+        """The avatar's nearest edge on `side` between rows y0 and y1, in frame pixels.
+
+        Falls back to the bounding box without a mask. Rows with no avatar return the middle of
+        the box, so text never crosses to the other side of the avatar.
+        """
+        rows = self._rows(y0, y1)
+        box_edge = self.x0 if side == "left" else self.x1
+        if rows is None:
+            return float(box_edge)
+        cols = np.where(rows.any(axis=0))[0]
+        if cols.size == 0:
+            return float(self.center_x)
+        sw = rows.shape[1]
+        if side == "left":
+            return float(cols[0] / sw * self.frame_width)
+        return float((cols[-1] + 1) / sw * self.frame_width)
+
+    def covered(self, rect: Rect) -> float | None:
+        """Share of `rect` the avatar actually covers, or None without a mask."""
+        if self.mask is None or not self.frame_width:
+            return None
+        x, y, w, h = rect
+        sh, sw = self.mask.shape
+        c0, c1 = int(x / self.frame_width * sw), int(math.ceil((x + w) / self.frame_width * sw))
+        r0, r1 = int(y / self.frame_height * sh), int(math.ceil((y + h) / self.frame_height * sh))
+        patch = self.mask[max(0, r0):max(0, r1), max(0, c0):max(0, c1)]
+        return float(patch.mean()) if patch.size else 0.0
 
     def as_rect(self) -> Rect:
         return (self.x0, self.y0, self.x1 - self.x0, self.y1 - self.y0)
@@ -71,10 +114,25 @@ def avatar_footprint(
         int(rows[0] / sh * frame_height),
         int((cols[-1] + 1) / sw * frame_width),
         int((rows[-1] + 1) / sh * frame_height),
+        mask=_dilate(stack, 1),
+        frame_width=frame_width,
+        frame_height=frame_height,
     )
 
 
+def _dilate(mask: np.ndarray, radius: int) -> np.ndarray:
+    """Grow the mask a little so text keeps clear of the soft keyed edge and arm sway."""
+    out = mask.copy()
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            out |= np.roll(np.roll(mask, dy, axis=0), dx, axis=1)
+    return out
+
+
 def _overlap(rect: Rect, footprint: Footprint) -> float:
+    covered = footprint.covered(rect)
+    if covered is not None:
+        return covered
     x, y, w, h = rect
     ix = max(0, min(x + w, footprint.x1) - max(x, footprint.x0))
     iy = max(0, min(y + h, footprint.y1) - max(y, footprint.y0))
@@ -127,25 +185,60 @@ def plan_layout(
 
     text_strip = strips[side]
     text_w = width_of[side]
+    board_h = iy1 - iy0 - 2 * pad
+    top_limit = iy0 + pad
+    text_center = tip[1] if tip is not None else None
+    if tip is not None and footprint.mask is not None and not stack_props:
+        # Use the free board beside the avatar near the height the finger points to. An extended
+        # arm only blocks the rows it passes through, so the text goes just beyond the fingertip,
+        # or just above or below the arm when the reach leaves too little room beyond it.
+        want_w = int(W * 0.24)
+        band = int(H * 0.12)
+        best = None
+        for _ in range(3):
+            best = None
+            for k in range(0, 9):
+                for sign in ((0,) if k == 0 else (-1, 1)):
+                    center = tip[1] + sign * k * H * 0.05
+                    y_lo = center - band
+                    if y_lo < top_limit or y_lo + 2 * band > top_limit + board_h:
+                        continue
+                    edge = footprint.edge(side, y_lo, y_lo + 2 * band)
+                    strip = (ix0 + pad, int(edge - gap)) if side == "left" else (int(edge + gap), ix1 - pad)
+                    width = strip[1] - strip[0]
+                    if best is None or (width > best[2] and best[2] < want_w):
+                        best = (center, strip, width)
+                if best is not None and best[2] >= want_w:
+                    break
+            if best is None or best[2] < min_text_w:
+                break
+            trial = measure(best[2], int(board_h * 0.92))
+            text_center, text_strip, text_w = best
+            if trial.height <= 2 * band:
+                break
+            band = int(trial.height / 2) + 4
     if text_w < min_text_w:
         # No room beside the avatar. Use the strip anyway, but never wider than 40% of the board.
         warnings.append("The free board space on the pointing side is narrow, so the text may touch the avatar.")
         text_w = int(W * 0.30)
         text_strip = (ix0 + pad, ix0 + pad + text_w) if side == "left" else (ix1 - pad - text_w, ix1 - pad)
 
-    board_h = iy1 - iy0 - 2 * pad
     text_max_h = int(board_h * (0.52 if stack_props else 0.92))
     block = measure(text_w, text_max_h)
     if not block.fits:
         warnings.append("The text is long for this space, so it was set in a smaller size.")
 
-    desired_center = tip[1] if tip is not None else (iy0 + iy1) * 0.42
+    desired_center = text_center if text_center is not None else (iy0 + iy1) * 0.42
     text_y = int(desired_center - block.height / 2)
-    top_limit = iy0 + pad
     text_y = max(top_limit, min(text_y, iy0 + pad + board_h - block.height))
     if stack_props:
         text_y = top_limit + int(board_h * 0.04)  # keep the top clear for the props below
-    text_x = int(text_strip[0] + max(0, (text_strip[1] - text_strip[0] - block.width) / 2))
+    if tip is not None and footprint.mask is not None and not stack_props:
+        # Sit the text against the fingertip side of its strip, so the finger points right at it.
+        text_x = int(text_strip[1] - block.width) if side == "left" else int(text_strip[0])
+        text_x = max(text_strip[0], min(text_x, text_strip[1] - block.width)) if text_strip[1] - text_strip[0] >= block.width else int(text_strip[0])
+    else:
+        text_x = int(text_strip[0] + max(0, (text_strip[1] - text_strip[0] - block.width) / 2))
 
     layout = Layout(side, text_x, text_y, block, warnings=warnings)
 
@@ -187,6 +280,13 @@ def plan_layout(
         # so the line never crosses the text it points away from.
         start_y = min(max(tip[1], text_y + block.height * 0.15), text_y + block.height * 0.85)
         start = (float(edge_x), float(start_y))
+        beside = text_y <= tip[1] <= text_y + block.height
+        if not beside:
+            # The text sits above or below an outstretched arm. Leave from the nearest point of
+            # the block's top or bottom edge so the line never crosses the text.
+            near_x = min(max(tip[0], text_x + block.width * 0.1), text_x + block.width * 0.9)
+            near_y = text_y - 10 if tip[1] < text_y else text_y + block.height + 10
+            start = (float(near_x), float(near_y))
         direction = (start[0] - tip[0], start[1] - tip[1])
         length = math.hypot(*direction)
         if length > 20:
@@ -200,7 +300,8 @@ def plan_layout(
                 u = (limit - start[0]) / (tip[0] - start[0])
                 end = (limit, start[1] + u * (tip[1] - start[1]))
             if math.dist(start, end) > 90:
-                mid = ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2 - H * 0.05)
+                lift = H * 0.05 if beside else 0.0
+                mid = ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2 - lift)
                 layout.connector = [_bezier(start, mid, end, i / 24) for i in range(25)]
 
     # ---- how much of what we placed sits on the avatar ------------------------------------

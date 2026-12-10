@@ -1,15 +1,34 @@
 # Expressive Avatars
 
-Expressive Avatars helps educators turn a lesson prompt into a short avatar video. You describe three steps on a blackboard. A BERT model reads the prompt, pulls out the pointing and the blackboard, and writes a short spoken script you can edit. The script is then rendered with a [HeyGen](https://www.heygen.com/) sample avatar.
+Expressive Avatars helps educators turn a lesson idea into a short avatar video. The avatar stands in front of a chalk board and points at each step of the lesson while it explains it. The board, the text, and the props are drawn around the avatar so they look like part of one scene.
 
-The current product is a local review tool. It uses Dante, a public HeyGen photo avatar, on the Avatar IV engine. There is no footage upload and no personal avatar to train. Each step is a separate green-screen plate, and the plates share one speech cap of about 10 seconds. After the renders finish, a local hand tracker finds the fingertip and draws that step's line beside it, then keys the avatar onto the blackboard. The pointing hand stays close to the chest. The avatar does not walk, write, demonstrate, or read an equation.
+This is the final product. It combines the three prototypes:
+
+| Prototype | Branch | What the final product takes from it |
+| --- | --- | --- |
+| Background integration | `main` (merged from `background-integration`) | The scene: slate board with a wooden frame, chalk text that writes itself on, code-drawn props, green-screen keying with shadow and edge light, and a quality report for every step. |
+| Greater expressiveness | `yoojj-greater-expressiveness` | The avatar's movement: the right arm extends toward the board and sweeps from the top line to the middle to the bottom, at HeyGen's `high` expressiveness. Also the timestamped history of every review and lesson. |
+| Frontier prompting | `prototypes/frontier-prompting` | The planning flow: describe the lesson, plan up to three pointing steps, then review a full video prompt with editable board text, narration, and motion. Ported from GPT-6 Luna to Claude, so one Anthropic key runs everything. |
+
+The BERT pipeline from the MVP has been removed. Claude does the prompt work, so `torch` and `transformers` are no longer needed.
+
+## How it works
+
+1. **Video description.** Type a full description, or a short topic for Claude to expand.
+2. **Blackboard pointing steps.** Type up to three steps (`Step 1: p = m x v — point at the formula`), or let Claude suggest them.
+3. **Review the video prompt.** Claude writes a title, a director prompt, and a board line and narration for each step, kept within the speech cap (about 2 words per second). Each step gets the expressive pointing motion for its place on the board. Claude does not write the motion, because free-written motion drifted back to small gestures held at the chest. Every field can be edited. The scene director (one more Claude call) plans each step's board title, lines, and props, and the plan is shown before any HeyGen credits are spent.
+4. **Generate.** Each step is rendered by HeyGen as its own green-screen plate (Dante photo avatar, Avatar IV). When the plates finish, a hand tracker finds the fingertip, the layout places the text just beyond the outstretched finger (or just above or below the arm when the reach leaves too little room), and the compositor keys the avatar onto the board and joins the steps.
+
+The avatar does not walk, write, pick up objects, or read an equation symbol by symbol. Props sit on the board beside the avatar and do not attach to the hand.
 
 HeyGen bills each render by the second. Three plates cost about the same as one video of the same total length. There is no watermarked test mode.
 
 ## Requirements
 
 - Python 3.10 or newer
+- `ffmpeg` and `ffprobe` on `PATH`
 - A HeyGen API key with pay-as-you-go credits. App plans do not pay for API renders.
+- An Anthropic API key for the Claude prompt stages and the scene director. Optional: without it you type the description and steps yourself, and offline rules plan the scene.
 
 ## Run locally
 
@@ -20,53 +39,45 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Open `.env` and set `HEYGEN_API_KEY`. The sample avatar and voice are already filled in.
+Open `.env` and set `HEYGEN_API_KEY` and `ANTHROPIC_API_KEY`. Any value that still starts with `your-` is ignored. The sample avatar and voice are used unless you set your own.
 
 ```bash
 python scripts/serve.py
 ```
 
-Open [http://127.0.0.1:5000](http://127.0.0.1:5000). The page has two steps:
-
-1. **Refine the prompt.** Describe the lesson and the actions you want. BERT tokenizes the text, scores actions and objects, and writes a spoken script. The first run downloads `bert-base-uncased`.
-2. **Generate the video.** Edit the script and submit. The page starts one green-screen plate per step, polls until they finish, places each line beside the fingertip, and plays the joined file from `outputs/`. The first composite downloads a small hand-tracking model into `.cache/`.
+Open [http://127.0.0.1:5001](http://127.0.0.1:5001) and step through the four stages. The first composite downloads a small hand-tracking model into `.cache/`. Finished lessons play from `outputs/`, and a timestamped copy of every review and lesson is kept in `outputs/history/`.
 
 ## Command line
 
-The same steps are available without the web page. Review files default to `outputs/review.json`.
-
 ```bash
-python scripts/refine_prompt.py --prompt "Point to step 1 on the blackboard: momentum is mass times velocity. Then point to step 2: force changes momentum. Then point to step 3: the cradle keeps moving."
+python scripts/refine_prompt.py --prompt "The concept of momentum in physics" --expand
 python scripts/create_video.py
 ```
 
-`create_video.py` prints the script and asks for confirmation before submitting. Pass `--yes` to submit from a non-interactive shell, or `--script` to replace the spoken text.
+`refine_prompt.py` runs the three stages and the scene director and writes `outputs/review.json`. Pass `--actions` to supply your own pointing steps and `--max-seconds` to change the speech cap. `create_video.py` prints the plan and asks before submitting. Pass `--yes` to submit from a non-interactive shell, `--script` to replace the spoken text, or `--no-scene` for the original single-board composite.
 
-## Scene integration (background prototype)
-
-This prototype makes the board, text, and props look like part of the same scene as the avatar. The first version drew one flat green board with the default font, keyed the avatar with ffmpeg's `chromakey` (green fringe on the edges), and could put text behind the avatar. The scene module replaces that composite.
-
-| Piece | File | What it does |
-| --- | --- | --- |
-| Scene director | `scene/director.py` | One Claude call plans each step: a title, up to three short lines, and up to two props. Without a key it falls back to offline rules. |
-| Plan validation | `scene/plan.py` | Keeps only allowed prop kinds, short text, and clamped numbers. The prompt filter also runs on the model's text. |
-| Props | `scene/props.py` | Newton's cradle (it swings), wrench, ball, textbook, and a chalk vector arrow, all drawn in code. |
-| Board | `scene/board.py` | Slate board, wooden frame, chalk tray, and chalk-style text that writes itself on. |
-| Keying | `scene/keying.py` | Green matte, edge unmixing, spill removal, shadow, and edge light. |
-| Layout | `scene/layout.py` | Finds where the avatar stands, then places text and props in free space. |
-| Compositor | `scene/render.py` | Streams frames between ffmpeg and numpy, then joins the steps. |
-
-Setup: copy `.env.example` to `.env`. Replace the placeholders `HEYGEN_API_KEY`, `HEYGEN_AVATAR_ID`, `HEYGEN_VOICE_ID`, and `ANTHROPIC_API_KEY` with your own values. Any value that still starts with `your-` is ignored, and the avatar falls back to the sample Dante look. The placeholder in `.env.example` is ignored. Set `SCENE_INTEGRATION=0` to go back to the original composite.
-
-Try it with no HeyGen credits. The demo draws a stand-in avatar on a green screen:
+## Try the scene with no HeyGen credits
 
 ```bash
 python scripts/scene_demo.py --seconds 3
 ```
 
-It writes `outputs/scene_demo/lesson_scene.mp4`, a `stills.png` contact sheet, the scene plan, and `quality.json`. To test on real HeyGen plates (saved from one paid run), pass them in step order: `python scripts/scene_demo.py --plate outputs/<id1>.mp4 outputs/<id2>.mp4 outputs/<id3>.mp4`. Real renders return the same quality report: layout overlap, edge spill, and a flag when a plate has no green background or the avatar was not found.
+The demo draws a stand-in avatar on a green screen that reaches toward the upper, middle, and lower board, like the motion prompts sent to HeyGen (`--pose raised` for the arm raised beside the head). It writes `outputs/scene_demo/lesson_scene.mp4`, a `stills.png` contact sheet, the scene plan, and `quality.json`. To test real HeyGen plates saved from a paid run, pass them in step order: `python scripts/scene_demo.py --plate outputs/<id1>.mp4 outputs/<id2>.mp4 outputs/<id3>.mp4`.
 
-Known limits: the pointer line only appears when there is room between the text and the hand. Props sit beside the avatar and do not attach to the hand. A green shirt would be keyed out. Compositing takes about 20 seconds per 3-second step at 1080p.
+## Code map
+
+| Piece | File | What it does |
+| --- | --- | --- |
+| Prompt stages | `frontier_prompt.py` | Three Claude calls with forced tool use for structured output. Offline stage 3 reads typed steps. |
+| Script and motion | `scripting.py` | Word budget, step parsing, prompt filter, and the expressive pointing motions. |
+| HeyGen | `heygen_client.py` | Green-screen plates at `high` expressiveness, polling, and downloads. |
+| Scene director | `scene/director.py`, `scene/plan.py` | One Claude call plans titles, lines, and props. The plan is validated before anything is drawn. |
+| Board and props | `scene/board.py`, `scene/props.py` | Slate board, chalk text, Newton's cradle, wrench, ball, textbook, vector arrow. |
+| Keying | `scene/keying.py` | Green matte, edge unmixing, spill removal, shadow, and edge light. |
+| Layout | `scene/layout.py` | Reads the avatar's silhouette row by row and places text beside the fingertip and props in free space. |
+| Compositor | `scene/render.py` | Streams frames between ffmpeg and numpy, then joins the steps. |
+| History | `archive.py` | Timestamped copies of reviews and lessons. |
+| Web app | `web.py`, `templates/index.html` | The four-stage local page. |
 
 ## Configuration
 
@@ -77,18 +88,22 @@ Settings are read from the environment and from `.env`. See `.env.example` for t
 | `HEYGEN_API_KEY` | API key from HeyGen Developers |
 | `HEYGEN_AVATAR_ID` | Photo avatar look. Default Dante Office 1 |
 | `HEYGEN_VOICE_ID` | That look's default voice |
-| `HEYGEN_ENGINE` | `avatar_iv`. Each scene points at one line on the blackboard |
-| `HEYGEN_MAX_SECONDS` | Speech cap before the API call. Default `10` |
-| `HEYGEN_BACKGROUND` | Unused by the lesson render. The background is a generated blackboard image |
+| `HEYGEN_ENGINE` | `avatar_iv` |
+| `HEYGEN_MAX_SECONDS` | Default speech cap across all steps. Default `10` |
 | `HEYGEN_ASPECT_RATIO` | `16:9`, `9:16`, `1:1`, `4:5`, `5:4`, or `auto` |
 | `HEYGEN_RESOLUTION` | `720p` or `1080p`. Default `1080p` |
-| `BERT_MODEL` | Hugging Face checkpoint. Default `bert-base-uncased` |
-| `BERT_DEVICE` | `cpu`, `cuda`, or `mps` |
-| `ANTHROPIC_API_KEY` | Your key for the scene director. Optional |
-| `ANTHROPIC_MODEL` | Model for the scene director. Default `claude-sonnet-5-5` |
+| `ANTHROPIC_API_KEY` | Claude key for the prompt stages and the scene director |
+| `ANTHROPIC_MODEL` | Default `claude-sonnet-5-5` |
 | `SCENE_INTEGRATION` | `0` turns the scene module off |
-| `PORT` | Local server port. Default `5000` |
-| `OUTPUT_DIR` | Review JSON and downloaded videos. Default `outputs` |
+| `PORT` | Local server port. Default `5001` (5000 is taken by AirPlay Receiver on recent macOS) |
+| `OUTPUT_DIR` | Reviews, plates, lessons, and history. Default `outputs` |
+
+## Known limits
+
+- The motion prompt asks HeyGen for a wide reach. How far Dante actually reaches varies by render, so the layout reads each plate rather than assuming a pose. Check `quality.json` or the warning shown after a render.
+- Props sit beside the avatar and do not attach to the hand.
+- A green shirt would be keyed out.
+- Compositing takes about 20 seconds per 3-second step at 1080p.
 
 ## Tests
 

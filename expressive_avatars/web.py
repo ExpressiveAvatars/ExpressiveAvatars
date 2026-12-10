@@ -1,4 +1,4 @@
-"""Local review page for the sample-avatar MVP."""
+"""Local web app: three Claude prompt stages, expressive green-screen plates, and the chalk-board scene."""
 
 from __future__ import annotations
 
@@ -10,33 +10,41 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, render_template, request, send_from_directory
 
-from expressive_avatars.bert_prompt import PromptRejected, get_identifier
+from expressive_avatars.archive import archive_lesson, archive_record, now_iso
 from expressive_avatars.composite import CompositeError, assemble_lesson
 from expressive_avatars.config import Settings
+from expressive_avatars.frontier_prompt import FrontierPrompter, FrontierPromptError
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
 from expressive_avatars.scene.director import SceneDirector
 from expressive_avatars.scene.plan import fallback_plan, validate_plan
 from expressive_avatars.scene.render import integrate_lesson
-from expressive_avatars.scripting import ensure_allowed, lesson_steps, video_title
+from expressive_avatars.scripting import (
+    PromptRejected,
+    ensure_allowed,
+    lesson_steps,
+    normalize_steps,
+    video_title,
+)
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _DOWNLOADS = threading.Lock()
 
 
-def create_app(settings: Settings | None = None, identifier=None, client=None, assembler=None) -> Flask:
+def create_app(
+    settings: Settings | None = None,
+    prompter=None,
+    client=None,
+    assembler=None,
+    scene_director=None,
+) -> Flask:
     settings = settings or Settings.from_env()
     app = Flask(__name__, template_folder=str(Path(__file__).parent / "templates"))
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
 
-    def model():
-        if identifier is not None:
-            return identifier
-        return get_identifier(
-            model_name=settings.bert_model,
-            device=settings.bert_device,
-            action_threshold=settings.action_threshold,
-            object_threshold=settings.object_threshold,
-        )
+    def frontier() -> FrontierPrompter:
+        if prompter is not None:
+            return prompter
+        return FrontierPrompter(settings.anthropic_api_key, model=settings.anthropic_model)
 
     def api():
         if client is not None:
@@ -44,7 +52,17 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
         return HeyGenClient(settings.api_key)
 
     def director():
+        if scene_director is not None:
+            return scene_director
         return SceneDirector(settings.anthropic_api_key, settings.anthropic_model)
+
+    def handle_prompt_call(fn):
+        try:
+            return jsonify(fn())
+        except (PromptRejected, ValueError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        except FrontierPromptError as exc:
+            return jsonify({"error": str(exc)}), 502
 
     @app.get("/")
     def index():
@@ -62,66 +80,109 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
                 "background": settings.background,
                 "aspect_ratio": settings.aspect_ratio,
                 "resolution": settings.resolution,
-                "model": settings.bert_model,
+                "model": settings.anthropic_model,
+                "claude_enabled": bool(getattr(frontier(), "enabled", True)),
                 "scene_integration": settings.scene_integration,
             }
         )
 
-    @app.post("/api/refine")
-    def refine():
+    @app.post("/api/describe")
+    def describe():
         payload = request.get_json(silent=True) or {}
+        brief = payload.get("brief") or payload.get("description") or ""
+        return handle_prompt_call(lambda: frontier().expand_description(brief))
+
+    @app.post("/api/suggest-actions")
+    def suggest_actions():
+        payload = request.get_json(silent=True) or {}
+        description = payload.get("description") or ""
+        return handle_prompt_call(lambda: frontier().suggest_actions(description))
+
+    @app.post("/api/build-prompt")
+    def build_prompt():
+        payload = request.get_json(silent=True) or {}
+        description = payload.get("description") or ""
+        actions_text = payload.get("actions_text") or ""
         try:
-            review = model().analyze(payload.get("prompt", ""))
-        except PromptRejected as exc:
-            return jsonify({"error": str(exc)}), 400
+            max_seconds = _parse_max_seconds(payload.get("max_seconds"), settings.max_seconds)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        except RuntimeError as exc:
-            return jsonify({"error": str(exc)}), 500
-        if settings.scene_integration and review.get("steps"):
-            # One Claude call per refine (offline rules without a key). The plan is shown in the
-            # review step so the user sees the board and props before any HeyGen credits are spent.
-            labels = [item.get("label", "") for item in review.get("objects") or [] if isinstance(item, dict)]
-            review["scene"] = director().plan(review["steps"], labels, review.get("original_prompt", ""))
-        _write_review(settings.output_dir, review)
-        return jsonify(review)
+
+        def run():
+            plan = frontier().build_video_prompt(description, actions_text, max_seconds=max_seconds)
+            if settings.scene_integration and plan.get("steps"):
+                # One Claude call plans the board and props (offline rules without a key). It is
+                # shown in the review so the user sees the scene before any HeyGen credits are spent.
+                plan["scene"] = director().plan(plan["steps"], [], description)
+            _write_review(settings.output_dir, plan)
+            return plan
+
+        return handle_prompt_call(run)
 
     @app.post("/api/generate")
     def generate():
         payload = request.get_json(silent=True) or {}
-        script = (payload.get("script_text") or "").strip()
-        if not script:
-            return jsonify({"error": "Refine a prompt and keep a script before generating."}), 400
         try:
-            ensure_allowed(script)
-            original = payload.get("original_prompt") or script
-            ensure_allowed(original)
+            max_seconds = _parse_max_seconds(payload.get("max_seconds"), settings.max_seconds)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        description = (payload.get("description") or payload.get("original_prompt") or "").strip()
+        actions_text = (payload.get("actions_text") or "").strip()
+        video_prompt = (payload.get("video_prompt") or "").strip()
+        raw_steps = payload.get("steps")
+        script = (payload.get("script_text") or "").strip()
+
+        try:
+            for field_text in (description, actions_text, video_prompt, script):
+                if field_text:
+                    ensure_allowed(field_text)
+            if isinstance(raw_steps, list):
+                for item in raw_steps:
+                    if isinstance(item, dict):
+                        for key in ("board", "text", "speech", "motion"):
+                            value = item.get(key)
+                            if isinstance(value, str) and value:
+                                ensure_allowed(value)
         except PromptRejected as exc:
             return jsonify({"error": str(exc)}), 400
 
-        steps, clipped = lesson_steps(script, settings.max_seconds)
+        if isinstance(raw_steps, list) and raw_steps:
+            steps, clipped = normalize_steps(raw_steps, max_seconds)
+        elif script:
+            steps, clipped = lesson_steps(script, max_seconds)
+        else:
+            return jsonify({"error": "Generate and review a video prompt before submitting."}), 400
         if not steps:
-            return jsonify({"error": "The script has no text to put on the blackboard."}), 400
+            return jsonify({"error": "The prompt has no blackboard steps or spoken text to render."}), 400
+
         script = " ".join(step["speech"] for step in steps)
+        original = description or video_prompt or script
         review = {
+            "model": settings.anthropic_model,
+            "title": payload.get("title") or video_title(original),
+            "description": description,
+            "actions_text": actions_text,
+            "video_prompt": video_prompt,
             "original_prompt": original,
             "script_text": script,
             "direction_notes": [step["motion"] for step in steps],
             "overlay_text": [step["board"] for step in steps],
             "steps": steps,
-            "actions": payload.get("actions") or [],
-            "objects": payload.get("objects") or [],
+            "max_seconds": max_seconds,
         }
         scene = None
         if settings.scene_integration and payload.get("scene_integration", True):
             # The browser sends the plan back, so it is untrusted. Re-validate against the real steps.
             try:
-                scene = validate_plan(payload.get("scene"), steps, source=(payload.get("scene") or {}).get("source", "offline"))
+                scene = validate_plan(
+                    payload.get("scene"), steps, source=(payload.get("scene") or {}).get("source", "offline")
+                )
             except (ValueError, AttributeError):
-                scene = fallback_plan(steps, [item.get("label", "") for item in review["objects"] if isinstance(item, dict)])
+                scene = fallback_plan(steps, [])
             review["scene"] = scene
         _write_review(settings.output_dir, review)
-        title = payload.get("title") or video_title(original)
+        title = review["title"]
         plates = []
         try:
             for step in steps:
@@ -139,13 +200,15 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
                     raise HeyGenError(0, "HeyGen did not return a video id for a green-screen plate.")
                 plates.append({"video_id": created["id"], "index": step["index"]})
         except HeyGenError as exc:
-            return jsonify(_render_meta(script, clipped, settings.max_seconds, error=str(exc))), 400
+            return jsonify(_render_meta(script, clipped, max_seconds, steps=steps, error=str(exc))), 400
+
         job_id = uuid.uuid4().hex
         _write_job(
             settings.output_dir,
             {
                 "id": job_id,
                 "status": "processing",
+                "title": title,
                 "steps": steps,
                 "plates": plates,
                 "script_text": script,
@@ -158,7 +221,7 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
                 "id": job_id,
                 "status": "processing",
                 "plates": [plate["video_id"] for plate in plates],
-                **_render_meta(script, clipped, settings.max_seconds),
+                **_render_meta(script, clipped, max_seconds, steps=steps),
             }
         )
 
@@ -197,8 +260,18 @@ def create_app(settings: Settings | None = None, identifier=None, client=None, a
     return app
 
 
-def _write_review(output_dir: Path, review: dict) -> None:
-    output_dir.mkdir(parents=True, exist_ok=True)
+def _parse_max_seconds(raw, default: int) -> int:
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Duration limit must be a whole number of seconds.") from exc
+    if value < 1 or value > 120:
+        raise ValueError("Duration limit must be between 1 and 120 seconds.")
+    return value
+
+
 def _lesson_status(settings: Settings, client, job: dict, assembler) -> dict:
     job_id = job["id"]
     destination = settings.output_dir / f"{job_id}.mp4"
@@ -251,9 +324,26 @@ def _lesson_status(settings: Settings, client, job: dict, assembler) -> dict:
                 job["quality"] = result["quality"]
         except (HeyGenError, CompositeError, OSError) as exc:
             return {"id": job_id, "status": "processing", "detail": str(exc)}
+        try:
+            archive_lesson(settings.output_dir, destination, _lesson_meta(job))
+        except OSError:
+            pass  # The history copy is a convenience. The lesson itself is already saved.
     job["status"] = "completed"
+    job["saved_at"] = now_iso()
     _write_job(settings.output_dir, job)
     return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4", "quality": job.get("quality", [])}
+
+
+def _lesson_meta(job: dict) -> dict:
+    return {
+        "job_id": job.get("id"),
+        "title": job.get("title"),
+        "plates": [plate.get("video_id") for plate in job.get("plates") or []],
+        "script_text": job.get("script_text"),
+        "steps": job.get("steps") or [],
+        "scene": job.get("scene"),
+        "quality": job.get("quality", []),
+    }
 
 
 def _job_path(output_dir: Path, job_id: str) -> Path:
@@ -276,10 +366,20 @@ def _read_job(output_dir: Path, job_id: str) -> dict | None:
 def _write_review(output_dir: Path, review: dict) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "review.json").write_text(json.dumps(review, indent=2) + "\n")
+    archive_record(output_dir, "review", review)
 
 
-def _render_meta(script: str, clipped: bool, max_seconds: int, error: str | None = None) -> dict:
-    meta = {"script_text": script, "clipped": clipped, "max_seconds": max_seconds}
+def _render_meta(
+    script: str,
+    clipped: bool,
+    max_seconds: int,
+    *,
+    steps: list[dict] | None = None,
+    error: str | None = None,
+) -> dict:
+    meta: dict = {"script_text": script, "clipped": clipped, "max_seconds": max_seconds}
+    if steps is not None:
+        meta["steps"] = steps
     if error:
         meta["error"] = error
     return meta

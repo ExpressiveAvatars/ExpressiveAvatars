@@ -1,8 +1,8 @@
 """Scene director: one call to a frontier model (Claude) that plans the board and props.
 
-The BERT stage in bert_prompt.py finds actions and objects in the prompt. This stage takes that
-output plus the three lesson steps and asks Claude to decide what is shown on the board for each
-step: a short title, up to three tidy lines of text, and which props (if any) appear.
+The prompt stages in frontier_prompt.py write each step's board line and narration. This stage
+takes those steps and asks Claude to decide what is shown on the board for each step: a short
+title, up to three tidy lines of text, and which props (if any) appear.
 
 The call is optional. With no API key, or any failure, `plan` returns the offline rules from
 plan.py so the video can still be built. The model never draws anything. It returns JSON, and

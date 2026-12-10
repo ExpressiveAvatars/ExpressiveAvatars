@@ -12,6 +12,9 @@ import requests
 API_ROOT = "https://api.heygen.com"
 TERMINAL_FAILURES = {"failed"}
 PLATE_GREEN = "#00FF00"
+# High is the wide reach from the motions prototype. Medium and low kept the point to a small
+# finger lift held at the chest.
+POINT_EXPRESSIVENESS = "high"
 _HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 
 
@@ -61,7 +64,7 @@ class HeyGenClient:
         }
         if motion_prompt:
             payload["motion_prompt"] = motion_prompt
-            payload["expressiveness"] = expressiveness or "medium"
+            payload["expressiveness"] = expressiveness or POINT_EXPRESSIVENESS
         if remove_background:
             payload["remove_background"] = True
         if voice_id:
@@ -92,7 +95,7 @@ class HeyGenClient:
             engine=engine,
             motion_prompt=motion_prompt,
             remove_background=True,
-            expressiveness="low",
+            expressiveness=POINT_EXPRESSIVENESS,
         )
 
     def upload_image(self, image: bytes) -> str:
@@ -146,7 +149,7 @@ class HeyGenClient:
                 "script": step["speech"],
                 "engine": {"type": engine},
                 "motion_prompt": step["motion"],
-                "expressiveness": "low",
+                "expressiveness": POINT_EXPRESSIVENESS,
                 "remove_background": True,
                 "background": background,
             }
