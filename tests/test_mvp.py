@@ -536,8 +536,17 @@ class WebTests(unittest.TestCase):
             )
             http = app.test_client()
 
-            page = http.get("/")
+            home = http.get("/")
+            self.assertEqual(home.status_code, 200)
+            self.assertIn(b"Expressive Avatars", home.data)
+            self.assertIn(b"What Expressive Avatars does", home.data)
+            self.assertIn(b'href="/studio"', home.data)
+            self.assertNotIn(b"GPT-6", home.data)
+            self.assertNotIn(b"BERT", home.data)
+
+            page = http.get("/studio")
             self.assertEqual(page.status_code, 200)
+            self.assertIn(b'href="/"', page.data)
             self.assertIn(b"Steps to Video", page.data)
             self.assertIn(b"is-locked", page.data)
             self.assertIn(b"Expand with Claude", page.data)

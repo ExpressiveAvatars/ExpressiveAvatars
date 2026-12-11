@@ -65,7 +65,11 @@ def create_app(
             return jsonify({"error": str(exc)}), 502
 
     @app.get("/")
-    def index():
+    def home():
+        return render_template("home.html")
+
+    @app.get("/studio")
+    def studio():
         return render_template("index.html")
 
     @app.get("/api/config")

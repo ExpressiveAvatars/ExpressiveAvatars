@@ -45,7 +45,7 @@ Open `.env` and set `HEYGEN_API_KEY` and `ANTHROPIC_API_KEY`. Any value that sti
 python scripts/serve.py
 ```
 
-Open [http://127.0.0.1:5001](http://127.0.0.1:5001) and step through the four stages. The first composite downloads a small hand-tracking model into `.cache/`. Finished lessons play from `outputs/`, and a timestamped copy of every review and lesson is kept in `outputs/history/`.
+Open [http://127.0.0.1:5001](http://127.0.0.1:5001) for the product overview and follow the link to `/studio` to step through the four stages. The first composite downloads a small hand-tracking model into `.cache/`. Finished lessons play from `outputs/`, and a timestamped copy of every review and lesson is kept in `outputs/history/`.
 
 ## Command line
 
@@ -77,7 +77,7 @@ The demo draws a stand-in avatar on a green screen that reaches toward the upper
 | Layout | `scene/layout.py` | Reads the avatar's silhouette row by row and places text beside the fingertip and props in free space. |
 | Compositor | `scene/render.py` | Streams frames between ffmpeg and numpy, then joins the steps. |
 | History | `archive.py` | Timestamped copies of reviews and lessons. |
-| Web app | `web.py`, `templates/index.html` | The four-stage local page. |
+| Web app | `web.py`, `templates/home.html`, `templates/index.html` | The product homepage at `/` and four-stage local studio at `/studio`. |
 
 ## Configuration
 
