@@ -1,29 +1,19 @@
-"""Turn extracted actions into a spoken script a HeyGen avatar can read."""
+"""Lesson steps, the speech cap, and the prompt filter."""
 
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass, field
 
-from expressive_avatars.catalog import PHYSICAL_ACTIONS
-
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
-_EQUATION = re.compile(
-    r"\b([A-Za-z][A-Za-z0-9_^]*\s*=\s*[A-Za-z0-9_^.+\-*/()]{1,32})\b"
-)
 _BLOCKED = re.compile(
     r"\b(?:child|children|kid|minor|underage|preteen)s?\b(?:\W+\w+){0,6}\W+\b(?:sex|sexual|nude|naked|porn)\b"
     r"|\b(?:sex|sexual|nude|naked|porn)\b(?:\W+\w+){0,6}\W+\b(?:child|children|kid|minor|underage|preteen)s?\b",
     re.IGNORECASE,
 )
 
-_BOARD = {"blackboard", "whiteboard"}
-_NOT_A_PROP = _BOARD | {"equation", "chalk"}
-
 AVATAR_LIMIT = (
-    "Each step is a green-screen plate. The pointing hand stays close to his chest. "
-    "After the render, that step's line is drawn beside the fingertip. "
-    "The avatar does not walk, write, demonstrate, or read an equation."
+    "The lesson is one continuous green-screen take. The avatar points while speaking; "
+    "board lines write on in sync with the timeline. "
+    "The avatar does not walk, write with chalk, demonstrate, or read an equation aloud from symbols."
 )
 
 SAMPLE_PROMPT = (
@@ -35,153 +25,32 @@ SAMPLE_PROMPT = (
 _STEP_MARK = re.compile(r"\bstep\s+(1|2|3|one|two|three)\b", re.IGNORECASE)
 _STEP_INDEX = {"1": 1, "one": 1, "2": 2, "two": 2, "3": 3, "three": 3}
 
+# "Step 1: p = m x v — Point to the formula." The dash and what follows say where to point.
+_POINTING_NOTE = re.compile(r"[ \t]+[—–][ \t]+[^\n]*")
+
 # Slow narration, so a clipped script stays within the billed length.
-_WORDS_PER_SECOND = 2.0
+WORDS_PER_SECOND = 2.0
+
+# Each labeled step is spoken as "Step N." before its text.
+STEP_LABEL_WORDS = 2
+
+POINT_MOTION = (
+    "Speak naturally to camera with calm, clear hand gestures. Keep both hands fully visible "
+    "and anatomically normal — no warped or missing fingers. Prefer a small open-hand emphasis "
+    "toward the side of the frame rather than a long reach. Keep the other arm relaxed at your side."
+)
+
+# Spoken transitions the director (or offline rules) may prepend instead of "Step N."
+STEP_TRANSITIONS = ("First,", "Next,", "Finally,")
 
 
 class PromptRejected(ValueError):
     """The prompt filter refused the text before any API call."""
 
 
-@dataclass
-class Match:
-    label: str
-    score: float
-    sentence: str
-    lexical: bool = False
-
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-
-@dataclass
-class SentencePlan:
-    text: str
-    actions: list[Match] = field(default_factory=list)
-    objects: list[Match] = field(default_factory=list)
-    equations: list[str] = field(default_factory=list)
-    is_direction: bool = False
-
-
 def ensure_allowed(text: str) -> None:
     if _BLOCKED.search(text or ""):
         raise PromptRejected("This prompt was refused by the safety filter.")
-
-
-def split_sentences(text: str) -> list[str]:
-    return [part.strip() for part in _SENTENCE_SPLIT.split(text.strip()) if part.strip()]
-
-
-def find_equations(text: str) -> list[str]:
-    found = []
-    for match in _EQUATION.finditer(text):
-        equation = re.sub(r"\s+", " ", match.group(1)).strip()
-        if equation not in found:
-            found.append(equation)
-    return found
-
-
-def speak_equation(equation: str) -> str:
-    left, right = equation.split("=", 1)
-
-    def speak_side(side: str) -> str:
-        spoken = side.strip()
-        spoken = spoken.replace("^2", " squared").replace("^3", " cubed")
-        spoken = spoken.replace("*", " times ").replace("/", " divided by ")
-        spoken = re.sub(
-            r"[A-Za-z]+",
-            lambda token: " ".join(token.group(0)) if len(token.group(0)) <= 3 else token.group(0),
-            spoken,
-        )
-        return re.sub(r"\s+", " ", spoken).strip()
-
-    return f"{speak_side(left)} equals {speak_side(right)}"
-
-
-def _with_spoken_equations(text: str, equations: list[str]) -> str:
-    rendered = text
-    for equation in equations:
-        rendered = rendered.replace(equation, speak_equation(equation), 1)
-    return rendered
-
-
-def _first(labels: list[str], choices: set[str]) -> str | None:
-    for label in labels:
-        if label in choices:
-            return label
-    return None
-
-
-def compose_cue(actions: list[Match], objects: list[Match], equations: list[str]) -> str:
-    action_labels = [match.label for match in actions]
-    object_labels = [match.label for match in objects]
-    board = _first(object_labels, _BOARD)
-    prop = _first(object_labels, set(object_labels) - _NOT_A_PROP)
-    target = board or prop
-    parts: list[str] = []
-
-    if "write" in action_labels and equations:
-        parts.append(f"I'll write {speak_equation(equations[0])}")
-    elif "write" in action_labels and board:
-        parts.append(f"I'll write this on the {board}")
-    elif "write" in action_labels:
-        parts.append("I'll write this down")
-    elif "draw" in action_labels:
-        parts.append("I'll sketch this")
-    elif "demonstrate" in action_labels and prop:
-        parts.append(f"Let me show you the {prop}")
-    elif "hold" in action_labels and prop:
-        parts.append(f"Here is the {prop}")
-    elif "walk" in action_labels and target:
-        parts.append(f"I'll step over to the {target}")
-    elif "walk" in action_labels:
-        parts.append("I'll step over here")
-    elif "point" in action_labels and target:
-        parts.append(f"Look at the {target}")
-    elif "lean" in action_labels:
-        parts.append("Let me lean in on this point")
-    elif "wave" in action_labels:
-        parts.append("Hello")
-    elif "turn" in action_labels and board:
-        parts.append(f"Turning to the {board}")
-    elif "turn" in action_labels:
-        parts.append("Turning to the next part")
-    elif "sit" in action_labels:
-        parts.append("I'll sit with this for a moment")
-    elif "stand" in action_labels:
-        parts.append("I'll stand for this part")
-    else:
-        parts.append("Here is the next step")
-
-    if (
-        "demonstrate" in action_labels
-        and prop
-        and all("show you" not in part for part in parts)
-    ):
-        parts.append(f"then show you the {prop}")
-
-    spoken = parts[0] if len(parts) == 1 else f"{parts[0]}, {parts[1]}"
-    if not spoken.endswith("."):
-        spoken += "."
-    return spoken
-
-
-def render_script(plans: list[SentencePlan]) -> tuple[str, list[str]]:
-    """Return the spoken script and the stage directions it replaced."""
-    spoken_parts: list[str] = []
-    notes: list[str] = []
-    for plan in plans:
-        physical = [match for match in plan.actions if match.label in PHYSICAL_ACTIONS]
-        if plan.is_direction:
-            spoken_parts.append(compose_cue(plan.actions, plan.objects, plan.equations))
-            notes.append(plan.text)
-            continue
-        spoken_parts.append(_with_spoken_equations(plan.text, plan.equations))
-        if physical:
-            notes.append(plan.text)
-    script = " ".join(part for part in spoken_parts if part).strip()
-    script = re.sub(r"\s+", " ", script)
-    return script, notes
 
 
 def extract_steps(text: str) -> list[dict]:
@@ -207,8 +76,19 @@ def extract_steps(text: str) -> list[dict]:
     return steps
 
 
+def strip_step_marks(text: str) -> str:
+    """Remove 'step N' words, which would split the script into extra steps when it is re-read."""
+    cleaned = _STEP_MARK.sub("", text or "")
+    return re.sub(r"\s+", " ", cleaned).strip(" \t\n.,:;-")
+
+
+def strip_pointing_notes(text: str) -> str:
+    """Drop the "— point to ..." part of each planned action line, keeping the board text."""
+    return _POINTING_NOTE.sub("", text or "")
+
+
 def lesson_steps(text: str, max_seconds: int = 10) -> tuple[list[dict], bool]:
-    """Board lines, short speech, and a pointing gesture for each step."""
+    """Rule-based steps: split on 'step N' marks, or treat the whole text as one step."""
     parsed = extract_steps(text)
     labeled = bool(parsed)
     cleaned = " ".join((text or "").split())
@@ -216,79 +96,146 @@ def lesson_steps(text: str, max_seconds: int = 10) -> tuple[list[dict], bool]:
         parsed = [{"index": 1, "text": cleaned}]
     if not parsed:
         return [], False
-    budget = 10**6 if max_seconds <= 0 else max(1, int(max_seconds * _WORDS_PER_SECOND))
-    bodies = [step["text"].split() for step in parsed]
-    overhead = 2 if labeled else 0
+    return build_steps(parsed, max_seconds, labeled=labeled)
+
+
+def build_steps(parsed: list[dict], max_seconds: int = 10, *, labeled: bool = True) -> tuple[list[dict], bool]:
+    """Board lines, short speech, and a pointing gesture for each step.
+
+    Speech uses natural transitions ("First,", "Next,") instead of spoken "Step N."
+    A step may carry a "cue" (facial expression or pacing) appended to the motion prompt.
+    When the word budget is exceeded, whole trailing phrases are dropped — never mid-phrase.
+    """
+    budget = 10**6 if max_seconds <= 0 else max(1, int(max_seconds * WORDS_PER_SECOND))
+    bodies = [list(step["text"].split()) for step in parsed]
+    # Transition words count toward the speech budget when labeled.
+    overhead = 1 if labeled else 0
 
     def spoken_words() -> int:
-        return overhead * len(bodies) + sum(len(words) for words in bodies)
+        return overhead * sum(1 for words in bodies if words) + sum(len(words) for words in bodies)
 
     clipped = False
     while spoken_words() > budget and any(bodies):
         longest = max(range(len(bodies)), key=lambda index: (len(bodies[index]), -index))
         if not bodies[longest]:
             break
-        bodies[longest].pop()
+        # Drop a trailing phrase (clause after comma/semicolon, or last 3+ words), not one word.
+        bodies[longest] = _trim_phrase(bodies[longest])
         clipped = True
     steps = []
-    for step, words in zip(parsed, bodies):
-        body = " ".join(words)
-        motion = (
-            "Point with a small gesture and keep that hand close to your chest, in front of your shirt. "
-            "Do not reach outward and do not move the other arm."
-        )
+    cues: list[str] = []
+    for position, (step, words) in enumerate(zip(parsed, bodies)):
+        body = _finish_speech(" ".join(words).rstrip(",;:"))
         if labeled:
-            speech = f"Step {step['index']}. {body}".strip()
-            if speech[-1] not in ".!?":
+            transition = STEP_TRANSITIONS[min(position, len(STEP_TRANSITIONS) - 1)]
+            # Avoid doubling an existing transition the director already wrote.
+            if body.lower().startswith(("first,", "next,", "finally,", "now,", "then,")):
+                speech = body
+            else:
+                speech = f"{transition} {body}".strip() if body else ""
+            speech = _normalize_transition_casing(speech)
+            if speech and speech[-1] not in ".!?":
                 speech += "."
             board = f"Step {step['index']}: {step['text']}"
         else:
             speech = body
             board = step["text"]
+        cue = " ".join(str(step.get("cue") or "").split())
+        if cue:
+            cues.append(cue)
         steps.append(
             {
                 "index": step["index"],
                 "text": step["text"],
                 "board": board,
                 "speech": speech,
-                "motion": motion,
+                "motion": POINT_MOTION,  # filled with combined cues below
+                "cue": cue,
             }
         )
+    combined_cue = "; ".join(cues)
+    motion = f"{POINT_MOTION} {combined_cue}".strip() if combined_cue else POINT_MOTION
+    for step in steps:
+        step["motion"] = motion
     return steps, clipped
 
 
-def point_motion(actions, objects) -> str:
-    """Gesture prompt for Avatar IV. Empty when the lesson does not ask for a point."""
-    action_labels = [_label(item) for item in actions or []]
-    if "point" not in action_labels:
-        return ""
-    object_labels = [_label(item) for item in objects or []]
-    target = next((label for label in object_labels if label and label not in _NOT_A_PROP), None)
-    if target:
-        return f"Point with an open hand toward the {target} at the side of the frame."
-    return "Point with an open hand toward the side of the frame."
+def _trim_phrase(words: list[str]) -> list[str]:
+    """Remove one trailing phrase so clipping never ends on a dangling word like 'to'."""
+    if not words:
+        return words
+    # Prefer cutting after the last comma/semicolon clause.
+    for i in range(len(words) - 1, 0, -1):
+        if words[i - 1].endswith((",", ";", ":")):
+            trimmed = words[:i]
+            return trimmed if trimmed else words[: max(1, len(words) // 2)]
+    # Otherwise drop a short trailing chunk (at least 2 words when possible).
+    drop = 2 if len(words) > 3 else 1
+    return words[:-drop]
 
 
-def _label(item) -> str:
-    if isinstance(item, dict):
-        value = item.get("label") or ""
-        return value if isinstance(value, str) else ""
-    if isinstance(item, str):
-        return item
-    return ""
+_INCOMPLETE_TAIL = re.compile(
+    r"\b(?:colli|conserv|moment|veloc|equat|object|pass|swing|stopp?)$",
+    re.IGNORECASE,
+)
+
+
+def _finish_speech(text: str) -> str:
+    """Drop a trailing incomplete sentence/word such as 'When objects colli'."""
+    cleaned = " ".join((text or "").split()).rstrip(",;:")
+    if not cleaned:
+        return cleaned
+    # If the whole string already ends with sentence punctuation, keep it.
+    if cleaned[-1] in ".!?":
+        return cleaned
+    words = cleaned.split()
+    # Truncated final token (director cut mid-word).
+    if words and _INCOMPLETE_TAIL.search(words[-1].rstrip(".,!?;:")):
+        # Prefer dropping back to the previous finished sentence.
+        for i in range(len(words) - 1, 0, -1):
+            if words[i - 1].endswith((".", "!", "?")):
+                return " ".join(words[:i])
+        return " ".join(words[:-1]).rstrip(",;:")
+    return cleaned
+
+
+def _normalize_transition_casing(speech: str) -> str:
+    """Fix 'First, Let's' → 'First, let's' after we prepend a transition."""
+    return re.sub(
+        r"^(First|Next|Finally|Now|Then),\s+([A-Z])",
+        lambda m: f"{m.group(1)}, {m.group(2).lower()}",
+        speech or "",
+        count=1,
+    )
 
 
 def clip_script(text: str, max_seconds: int) -> tuple[str, bool]:
-    """Keep the spoken script short enough for about max_seconds of speech."""
+    """Keep the spoken script short enough for about max_seconds of speech.
+
+    Cuts on sentence or clause boundaries when possible so the last spoken words stay grammatical.
+    """
     cleaned = " ".join((text or "").split())
     if max_seconds <= 0 or not cleaned:
         return cleaned, False
-    budget = max(1, int(max_seconds * _WORDS_PER_SECOND))
+    budget = max(1, int(max_seconds * WORDS_PER_SECOND))
     words = cleaned.split(" ")
     if len(words) <= budget:
         return cleaned, False
-    clipped = " ".join(words[:budget]).rstrip(",;:")
-    if clipped[-1:] not in ".!?":
+    kept = words[:budget]
+    # Prefer ending on a finished sentence within the budget.
+    for i in range(len(kept) - 1, 0, -1):
+        if kept[i - 1].endswith((".", "!", "?")):
+            kept = kept[:i]
+            break
+    else:
+        # Next-best: end on a clause boundary.
+        for i in range(len(kept) - 1, 0, -1):
+            if kept[i - 1].endswith((",", ";", ":")):
+                kept = kept[:i]
+                break
+        kept = _trim_phrase(kept) if kept and not kept[-1].endswith((".", "!", "?", ",", ";", ":")) else kept
+    clipped = " ".join(kept).rstrip(",;:")
+    if clipped and clipped[-1:] not in ".!?":
         clipped += "."
     return clipped, True
 
@@ -296,12 +243,3 @@ def clip_script(text: str, max_seconds: int) -> tuple[str, bool]:
 def video_title(prompt: str) -> str:
     cleaned = re.sub(r"\s+", " ", prompt or "").strip()
     return (cleaned or "Expressive avatar lesson")[:80]
-
-
-def dedupe_matches(matches: list[Match]) -> list[Match]:
-    best: dict[str, Match] = {}
-    for match in matches:
-        current = best.get(match.label)
-        if current is None or match.score > current.score:
-            best[match.label] = match
-    return sorted(best.values(), key=lambda item: item.score, reverse=True)

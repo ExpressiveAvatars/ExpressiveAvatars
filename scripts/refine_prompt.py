@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tokenize a lesson prompt with BERT and write a script for review."""
+"""Plan a lesson prompt with Claude and write a script for review."""
 
 from __future__ import annotations
 
@@ -10,8 +10,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from expressive_avatars.bert_prompt import PromptRejected, get_identifier
 from expressive_avatars.config import Settings
+from expressive_avatars.refine import refine_prompt
+from expressive_avatars.scene.director import SceneDirector
+from expressive_avatars.scripting import PromptRejected
 
 
 def main() -> int:
@@ -27,18 +29,18 @@ def main() -> int:
     args = parser.parse_args()
     settings = Settings.from_env()
     prompt = args.prompt if args.prompt is not None else args.prompt_file.read_text()
+    director = SceneDirector(settings.anthropic_api_key, settings.anthropic_model)
     try:
-        identifier = get_identifier(
-            model_name=settings.bert_model,
-            device=settings.bert_device,
-            action_threshold=settings.action_threshold,
-            object_threshold=settings.object_threshold,
+        review = refine_prompt(
+            prompt,
+            director,
+            max_seconds=settings.max_seconds,
+            scene_integration=settings.scene_integration,
         )
-        review = identifier.analyze(prompt)
     except PromptRejected as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    except (RuntimeError, ValueError) as exc:
+    except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
@@ -46,20 +48,14 @@ def main() -> int:
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(review, indent=2) + "\n")
 
-    print(f"Model: {review['model']}")
-    print(f"Tokens: {len(review['tokens'])}")
-    if review["actions"]:
-        print("Actions: " + ", ".join(f"{item['label']} ({item['score']})" for item in review["actions"]))
-    else:
-        print("Actions: none")
-    if review["objects"]:
-        print("Objects: " + ", ".join(item["label"] for item in review["objects"]))
+    print(f"Planned by: {review['model'] if review['source'] == 'claude' else 'offline rules'}")
+    for note in review["notes"]:
+        print(f"  note: {note}")
     if review["overlay_text"]:
         print("Overlay after render: " + ", ".join(review["overlay_text"]))
-    if review["direction_notes"]:
-        print("Direction notes:")
-        for note in review["direction_notes"]:
-            print(f"  - {note}")
+    for item in (review.get("scene") or {}).get("steps", []):
+        props = ", ".join(prop["kind"] for prop in item["props"]) or "no props"
+        print(f"  step {item['index']}: {item['title']} | {' / '.join(item['lines'])} | {props}")
     print("\nSpoken script:\n")
     print(review["script_text"])
     print(f"\nSaved {destination}")

@@ -12,9 +12,12 @@
       --line: #e4ddd2;
       --paper: #f7f4ee;
       --card: #fffdf9;
+      --locked-bg: #f3efe7;
       --accent: #8c3d2f;
+      --accent-soft: #f6e7e3;
       --accent-ink: #fff;
       --ok: #1f6b45;
+      --ok-soft: #e3f1e9;
       --warn: #8a5a12;
     }
     * { box-sizing: border-box; }
@@ -24,20 +27,162 @@
       color: var(--ink);
       background: var(--paper);
     }
-    main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+    .layout {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+      display: grid;
+      grid-template-columns: 240px minmax(0, 1fr);
+      gap: 28px;
+      align-items: start;
+    }
+    .sidebar {
+      position: sticky;
+      top: 24px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .sidebar-title {
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 12px;
+      font-weight: 600;
+    }
+    .nav-steps {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .nav-step {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 10px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+    .nav-step:hover:not(.is-locked) { background: #faf7f2; }
+    .nav-step.is-active { background: var(--accent-soft); border-color: #dfb8af; }
+    .nav-step.is-done { background: #f5faf7; border-color: #c9e2d3; }
+    .nav-step.is-locked { opacity: 0.52; cursor: default; }
+    .step-dot {
+      flex: 0 0 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 0.85rem;
+      font-weight: 700;
+      border: 1.5px solid #c9bfb1;
+      color: var(--muted);
+      background: #fff;
+      margin-top: 1px;
+    }
+    .nav-step.is-active .step-dot { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+    .nav-step.is-done .step-dot { background: var(--ok); border-color: var(--ok); color: #fff; }
+    .nav-step-body { min-width: 0; }
+    .nav-step-label { display: block; font-weight: 600; font-size: 0.95rem; line-height: 1.25; }
+    .nav-step-sub { display: block; font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+    main { min-width: 0; }
     h1 { font-size: 2rem; line-height: 1.15; margin: 0 0 8px; }
-    h2 { font-size: 1.15rem; margin: 0 0 12px; }
+    h2 { font-size: 1.15rem; margin: 0; }
+    h3 { font-size: 1rem; margin: 0 0 4px; }
     p { margin: 0 0 12px; }
-    .lede { color: var(--muted); max-width: 62ch; }
-    section {
+    .lede { color: var(--muted); max-width: 64ch; }
+    .timeline-panel {
+      margin: 16px 0;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #faf7f2;
+    }
+    .timeline-panel h3 { margin: 0 0 10px; font-size: 0.95rem; }
+    .timeline-track {
+      display: grid;
+      grid-template-columns: 88px 1fr;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .timeline-track label { font-size: 0.82rem; color: var(--muted); }
+    .timeline-bar {
+      position: relative;
+      height: 22px;
+      background: #ebe4d8;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .timeline-event {
+      position: absolute;
+      top: 2px;
+      bottom: 2px;
+      border-radius: 3px;
+      font-size: 0.68rem;
+      line-height: 18px;
+      padding: 0 4px;
+      color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .timeline-event.step_start { background: #8c3d2f; }
+    .timeline-event.board_write { background: #2f6b8c; }
+    .timeline-event.point { background: #1f6b45; }
+    .timeline-event.prop_appear { background: #8a5a12; }
+    .timeline-event.stress { background: #6b5b95; width: 3px !important; padding: 0; }
+    .quality-report {
+      margin-top: 12px;
+      padding: 10px 12px;
+      background: #f3efe7;
+      border-radius: 8px;
+      font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: pre-wrap;
+      max-height: 220px;
+      overflow: auto;
+    }
+    section.stage {
       background: var(--card);
       border: 1px solid var(--line);
       border-radius: 12px;
       padding: 18px;
       margin-top: 16px;
+      transition: opacity 0.2s ease, background 0.2s ease, border-color 0.2s ease;
     }
-    label { display: block; font-weight: 600; margin-bottom: 6px; }
-    textarea, select {
+    section.stage.is-active { border-color: #d6a99f; box-shadow: 0 1px 0 rgba(140, 61, 47, 0.08); }
+    section.stage.is-locked { background: var(--locked-bg); opacity: 0.62; }
+    section.stage.is-locked input,
+    section.stage.is-locked textarea { background: #f5f2eb; color: var(--muted); }
+    fieldset.stage-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+    .stage-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .pill {
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      background: #fff;
+    }
+    .stage.is-active .pill { background: var(--accent-soft); border-color: #dfb8af; color: var(--accent); }
+    .stage.is-done .pill { background: var(--ok-soft); border-color: #b7dec7; color: var(--ok); }
+    label { display: block; font-weight: 600; margin-bottom: 6px; margin-top: 10px; }
+    label:first-child { margin-top: 0; }
+    textarea, input[type="text"], input[type="number"] {
       width: 100%;
       font: inherit;
       color: inherit;
@@ -46,8 +191,10 @@
       border-radius: 8px;
       padding: 10px 12px;
     }
-    textarea { min-height: 120px; resize: vertical; }
-    button {
+    textarea { min-height: 110px; resize: vertical; }
+    textarea.compact { min-height: 70px; }
+    input[type="number"] { width: 96px; }
+    button, .button {
       font: 15px/1.2 inherit;
       background: var(--accent);
       color: var(--accent-ink);
@@ -55,185 +202,645 @@
       border-radius: 8px;
       padding: 10px 14px;
       cursor: pointer;
+      text-decoration: none;
+      display: inline-block;
     }
-    button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+    button.secondary, .button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
     .meta { color: var(--muted); font-size: 0.92rem; }
-    ul { margin: 8px 0 0; padding-left: 18px; }
-    .note {
-      background: #f8f1e4;
-      border-radius: 8px;
-      padding: 10px 12px;
-      color: var(--warn);
+    .error { color: var(--accent); }
+    .over { color: var(--warn); }
+    .step-card {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-top: 12px;
+      background: #faf7f2;
     }
+    .length-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+    .length-row label { margin: 0; }
     video { width: 100%; margin-top: 12px; background: #111; border-radius: 8px; }
-    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
+
+    @media (max-width: 860px) {
+      .layout { grid-template-columns: 1fr; gap: 16px; }
+      .sidebar { position: static; }
+      .nav-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 520px) {
+      .nav-steps { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <h1>Expressive Avatars</h1>
-    <p class="lede">Describe three steps on a blackboard. Each step is a short green-screen plate, and the line is drawn beside the fingertip.</p>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Steps to your video">
+      <p class="sidebar-title">Steps to your video</p>
+      <ol class="nav-steps">
+        <li class="nav-step is-active" data-nav="1" data-target="#stage-describe">
+          <span class="step-dot" data-dot="1">1</span>
+          <span class="nav-step-body">
+            <span class="nav-step-label">Describe</span>
+            <span class="nav-step-sub" data-sub="1">In progress</span>
+          </span>
+        </li>
+        <li class="nav-step is-locked" data-nav="2" data-target="#stage-plan">
+          <span class="step-dot" data-dot="2">2</span>
+          <span class="nav-step-body">
+            <span class="nav-step-label">Plan the board</span>
+            <span class="nav-step-sub" data-sub="2">Describe your lesson first</span>
+          </span>
+        </li>
+        <li class="nav-step is-locked" data-nav="3" data-target="#stage-review">
+          <span class="step-dot" data-dot="3">3</span>
+          <span class="nav-step-body">
+            <span class="nav-step-label">Review</span>
+            <span class="nav-step-sub" data-sub="3">Plan the board first</span>
+          </span>
+        </li>
+        <li class="nav-step is-locked" data-nav="4" data-target="#stage-create">
+          <span class="step-dot" data-dot="4">4</span>
+          <span class="nav-step-body">
+            <span class="nav-step-label">Create</span>
+            <span class="nav-step-sub" data-sub="4">Review your lesson first</span>
+          </span>
+        </li>
+      </ol>
+    </aside>
 
-    <section>
-      <h2>1. Lesson prompt</h2>
-      <label for="prompt">What should the avatar point to on the blackboard?</label>
-      <textarea id="prompt" placeholder="Point to step 1 on the blackboard: momentum is mass times velocity."></textarea>
-      <div class="row">
-        <button id="refine" type="button">Refine with BERT</button>
-        <button id="sample" class="secondary" type="button">Use sample lesson</button>
-      </div>
-      <p id="refine-status" class="meta"></p>
-    </section>
+    <main>
+      <h1>Expressive Avatars</h1>
+      <p class="lede">Turn a lesson idea into a short video of a presenter explaining it at a chalkboard.</p>
 
-    <section id="review" hidden>
-      <h2>2. Review the script</h2>
-      <p class="meta">Avatar IV photo avatar: <span id="avatar-name">Dante</span>. Each step is its own green-screen plate. The fingertip is found locally and that step's line is drawn beside it. The plates share about <span id="max-seconds">10</span> seconds of speech.</p>
-      <div id="limitations"></div>
-      <p class="meta">Actions and objects</p>
-      <ul id="findings"></ul>
-      <p class="meta">Blackboard text</p>
-      <ul id="board"></ul>
-      <p class="meta">Scene plan <span id="scene-source"></span></p>
-      <ul id="scene"></ul>
-      <label><input id="use-scene" type="checkbox" checked style="width:auto"> Draw the board and props around the avatar</label>
-      <label for="script">Spoken script sent to HeyGen</label>
-      <textarea id="script"></textarea>
-      <div class="row">
-        <button id="generate" type="button">Generate video</button>
-      </div>
-      <p id="generate-status" class="meta"></p>
-      <div id="player"></div>
-    </section>
-  </main>
+      <section id="stage-describe" class="stage is-active">
+        <div class="stage-head">
+          <h2>1. Describe your lesson</h2>
+          <span class="pill" data-pill="1">Current step</span>
+        </div>
+        <fieldset class="stage-fields" data-fields="1">
+          <label for="description">What should the presenter teach?</label>
+          <textarea id="description" placeholder="Example: Momentum in physics, shown with a Newton's cradle."></textarea>
+          <p class="meta">Write a full description, or just a topic and let us write it out for you.</p>
+          <div class="row">
+            <button id="continue" type="button">Continue</button>
+            <button id="expand" class="secondary" type="button">Help me write it</button>
+            <button id="sample" class="secondary" type="button">Try an example</button>
+          </div>
+          <p id="describe-status" class="meta"></p>
+        </fieldset>
+      </section>
+
+      <section id="stage-plan" class="stage is-locked">
+        <div class="stage-head">
+          <h2>2. Plan what goes on the board</h2>
+          <span class="pill" data-pill="2">Locked</span>
+        </div>
+        <fieldset class="stage-fields" data-fields="2" disabled>
+          <label for="actions">What should the presenter point to?</label>
+          <textarea id="actions" placeholder="Step 1: p = m x v — Point to the momentum formula.&#10;Step 2: F = change in p / time — Point to how force changes momentum.&#10;Step 3: The cradle — Point to momentum passing through the balls."></textarea>
+          <p class="meta">Up to three steps, one per line: what's written on the board, then what the presenter points to. Leave it empty and we'll plan the steps from your description.</p>
+          <div class="row">
+            <button id="build" type="button">Build my lesson</button>
+            <button id="suggest" class="secondary" type="button">Suggest steps</button>
+          </div>
+          <p id="plan-status" class="meta"></p>
+        </fieldset>
+      </section>
+
+      <section id="stage-review" class="stage is-locked">
+        <div class="stage-head">
+          <h2>3. Review your lesson</h2>
+          <span class="pill" data-pill="3">Locked</span>
+        </div>
+        <fieldset class="stage-fields" data-fields="3" disabled>
+          <p class="meta">This is what the board shows and what the presenter says in each step. Edit anything you like. The timeline below shows when board text, pointing, and props fire in the continuous take.</p>
+          <div class="length-row">
+            <label for="max-seconds">Video length (seconds)</label>
+            <input id="max-seconds" type="number" min="1" max="120" value="45">
+            <span id="length-status" class="meta"></span>
+          </div>
+          <div id="steps"></div>
+          <div id="timeline-panel" class="timeline-panel" hidden>
+            <h3>Lesson timeline</h3>
+            <div class="timeline-tracks" id="timeline-tracks"></div>
+          </div>
+          <div class="row">
+            <button id="rebuild" class="secondary" type="button">Rebuild from my plan</button>
+            <button id="draft-preview" class="secondary" type="button">Free draft preview</button>
+          </div>
+          <p id="review-status" class="meta"></p>
+          <div id="draft-player"></div>
+        </fieldset>
+      </section>
+
+      <section id="stage-create" class="stage is-locked">
+        <div class="stage-head">
+          <h2>4. Create your video</h2>
+          <span class="pill" data-pill="4">Locked</span>
+        </div>
+        <fieldset class="stage-fields" data-fields="4" disabled>
+          <p class="meta">One continuous take. Your video usually takes a few minutes to create.</p>
+          <div class="row">
+            <button id="generate" type="button">Create video</button>
+          </div>
+          <p id="generate-status" class="meta"></p>
+          <div id="player"></div>
+          <pre id="quality-report" class="quality-report" hidden></pre>
+          <div id="done" class="row" hidden>
+            <a id="download" class="button" download>Download</a>
+            <button id="restart" class="secondary" type="button">Make another</button>
+          </div>
+        </fieldset>
+      </section>
+    </main>
+  </div>
+
   <script>
-    const sample = "Point to step 1 on the blackboard: momentum is mass times velocity. Then point to step 2: force changes momentum. Then point to step 3: the cradle keeps moving.";
+    const sampleTopic = "Momentum in physics, shown with a Newton's cradle.";
+    let continuousTake = true;
+    const propNames = {
+      newtons_cradle: "Newton's cradle",
+      wrench: "wrench",
+      ball: "ball",
+      book: "book",
+      vector_arrow: "arrow",
+    };
+    const lockedText = {
+      2: "Describe your lesson first",
+      3: "Plan the board first",
+      4: "Review your lesson first",
+    };
+    const WORDS_PER_SECOND = 2;
+    const STEP_LABEL_WORDS = 1; // natural transition word ("First," / "Next,")
+
     let review = null;
+    let defaultSeconds = 10;
+    const stageState = { 1: "active", 2: "locked", 3: "locked", 4: "locked" };
 
-    const findings = document.querySelector("#findings");
-    const board = document.querySelector("#board");
-    const limitations = document.querySelector("#limitations");
+    const descriptionBox = document.querySelector("#description");
+    const actionsBox = document.querySelector("#actions");
+    const secondsBox = document.querySelector("#max-seconds");
+    const stepsBox = document.querySelector("#steps");
+    const player = document.querySelector("#player");
+    const done = document.querySelector("#done");
+    const status = {
+      describe: document.querySelector("#describe-status"),
+      plan: document.querySelector("#plan-status"),
+      length: document.querySelector("#length-status"),
+      review: document.querySelector("#review-status"),
+      generate: document.querySelector("#generate-status"),
+    };
+    const buttons = document.querySelectorAll("main button");
 
-    function list(target, items, empty) {
-      target.replaceChildren();
-      if (!items.length) {
-        const item = document.createElement("li");
-        item.textContent = empty;
-        target.append(item);
-        return;
+    function showStatus(target, text, isError = false) {
+      target.textContent = text;
+      target.classList.toggle("error", isError);
+    }
+
+    function setBusy(isBusy) {
+      for (const button of buttons) button.disabled = isBusy;
+    }
+
+    function setStage(number, state, text) {
+      stageState[number] = state;
+      const section = document.querySelector(document.querySelector(`[data-nav="${number}"]`).dataset.target);
+      const nav = document.querySelector(`[data-nav="${number}"]`);
+      for (const element of [section, nav]) {
+        element.classList.remove("is-locked", "is-active", "is-done");
+        element.classList.add(`is-${state}`);
       }
-      for (const text of items) {
-        const item = document.createElement("li");
-        item.textContent = text;
-        target.append(item);
+      document.querySelector(`[data-fields="${number}"]`).disabled = state === "locked";
+      const dot = document.querySelector(`[data-dot="${number}"]`);
+      const pill = document.querySelector(`[data-pill="${number}"]`);
+      const sub = document.querySelector(`[data-sub="${number}"]`);
+      if (state === "locked") {
+        dot.textContent = String(number);
+        pill.textContent = "Locked";
+        sub.textContent = lockedText[number];
+      } else if (state === "active") {
+        dot.textContent = String(number);
+        pill.textContent = text || "Current step";
+        sub.textContent = text || "In progress";
+      } else {
+        dot.textContent = "✓";
+        pill.textContent = text || "Done";
+        sub.textContent = text || "Done";
       }
+    }
+
+    function goTo(number) {
+      const target = document.querySelector(document.querySelector(`[data-nav="${number}"]`).dataset.target);
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    document.querySelectorAll(".nav-step").forEach((item) => {
+      item.addEventListener("click", () => {
+        const number = Number(item.dataset.nav);
+        if (stageState[number] !== "locked") goTo(number);
+      });
+    });
+
+    async function post(url, payload) {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      return { ok: response.ok, body: await response.json() };
     }
 
     fetch("/api/config").then((response) => response.json()).then((config) => {
-      document.querySelector("#avatar-name").textContent = config.avatar_name || "Dante";
-      if (config.max_seconds) document.querySelector("#max-seconds").textContent = config.max_seconds;
+      if (config.continuous_take != null) continuousTake = !!config.continuous_take;
+      if (config.max_seconds) {
+        defaultSeconds = config.max_seconds;
+        secondsBox.value = config.max_seconds;
+      }
+      updateLength();
     });
+
+    function seconds() {
+      return Math.min(120, Math.max(1, Number(secondsBox.value) || defaultSeconds));
+    }
+
+    function countWords(text) {
+      const trimmed = (text || "").trim();
+      return trimmed ? trimmed.split(/\s+/).length : 0;
+    }
+
+    function readSteps() {
+      return Array.from(stepsBox.querySelectorAll(".step-card")).map((card) => ({
+        index: Number(card.dataset.index),
+        text: card.querySelector("[data-field='text']").value,
+        cue: card.dataset.cue || "",
+        title: card.querySelector("[data-field='title']")?.value || "",
+        lines: (card.querySelector("[data-field='lines']")?.value || "")
+          .split("\n").map((line) => line.trim()).filter(Boolean),
+      }));
+    }
+
+    function updateLength() {
+      const steps = readSteps().filter((step) => step.text.trim());
+      if (!steps.length) {
+        showStatus(status.length, "");
+        return;
+      }
+      const words = steps.reduce((sum, step) => sum + STEP_LABEL_WORDS + countWords(step.text), 0);
+      const spoken = Math.round(words / WORDS_PER_SECOND);
+      const limit = seconds();
+      if (spoken > limit) {
+        status.length.textContent = `About ${spoken} seconds of speech. The longest steps will be trimmed to fit ${limit} seconds.`;
+        status.length.classList.add("over");
+      } else {
+        status.length.textContent = `About ${spoken} of ${limit} seconds used${continuousTake ? " in one continuous take" : ""}.`;
+        status.length.classList.remove("over");
+      }
+    }
+
+    function renderTimeline(body) {
+      const panel = document.querySelector("#timeline-panel");
+      const tracks = document.querySelector("#timeline-tracks");
+      if (!panel || !tracks) return;
+      const timeline = body.timeline;
+      if (!timeline || !timeline.events || !timeline.events.length) {
+        panel.hidden = true;
+        tracks.replaceChildren();
+        return;
+      }
+      panel.hidden = false;
+      const duration = Math.max(timeline.duration || 1, 0.1);
+      const kinds = ["step_start", "board_write", "point", "prop_appear", "stress"];
+      const labels = {
+        step_start: "Steps",
+        board_write: "Board",
+        point: "Point",
+        prop_appear: "Props",
+        stress: "Stress",
+      };
+      tracks.replaceChildren();
+      for (const kind of kinds) {
+        const events = timeline.events.filter((e) => e.kind === kind);
+        if (!events.length) continue;
+        const row = document.createElement("div");
+        row.className = "timeline-track";
+        const label = document.createElement("label");
+        label.textContent = labels[kind] || kind;
+        const bar = document.createElement("div");
+        bar.className = "timeline-bar";
+        for (const event of events) {
+          const el = document.createElement("span");
+          el.className = `timeline-event ${kind}`;
+          const left = (event.t / duration) * 100;
+          const hold = (event.payload && event.payload.hold) || (kind === "stress" ? 0.05 : 0.35);
+          const width = Math.max(1.2, (hold / duration) * 100);
+          el.style.left = `${left}%`;
+          el.style.width = kind === "stress" ? "3px" : `${width}%`;
+          if (kind !== "stress") el.textContent = String(event.step_index || "");
+          bar.append(el);
+        }
+        row.append(label, bar);
+        tracks.append(row);
+      }
+    }
+
+    function field(labelText, element, value) {
+      const label = document.createElement("label");
+      label.textContent = labelText;
+      element.value = value;
+      return [label, element];
+    }
+
+    function renderSteps(body) {
+      stepsBox.replaceChildren();
+      const scenes = new Map(((body.scene && body.scene.steps) || []).map((item) => [item.index, item]));
+      for (const step of body.steps || []) {
+        const scene = scenes.get(step.index);
+        const card = document.createElement("div");
+        card.className = "step-card";
+        card.dataset.index = String(step.index);
+        card.dataset.cue = step.cue || "";
+
+        const heading = document.createElement("h3");
+        heading.textContent = `Step ${step.index}`;
+        card.append(heading);
+
+        if (scene) {
+          const title = document.createElement("input");
+          title.type = "text";
+          title.maxLength = 24;
+          title.dataset.field = "title";
+          const lines = document.createElement("textarea");
+          lines.className = "compact";
+          lines.dataset.field = "lines";
+          card.append(
+            ...field("Board heading", title, scene.title),
+            ...field("Board text (one line each, up to three)", lines, scene.lines.join("\n")),
+          );
+          const props = (scene.props || []).map((prop) => propNames[prop.kind] || prop.kind);
+          if (props.length) {
+            const note = document.createElement("p");
+            note.className = "meta";
+            note.textContent = `Also on screen: ${props.join(", ")}.`;
+            card.append(note);
+          }
+        } else {
+          const board = document.createElement("p");
+          board.className = "meta";
+          board.textContent = `On the board: ${step.board}`;
+          card.append(board);
+        }
+
+        const speech = document.createElement("textarea");
+        speech.className = "compact";
+        speech.dataset.field = "text";
+        speech.addEventListener("input", updateLength);
+        card.append(...field("What the presenter says", speech, step.text));
+        stepsBox.append(card);
+      }
+      updateLength();
+    }
+
+    function editedScene() {
+      if (!review || !review.scene) return null;
+      const edits = new Map(readSteps().map((step) => [step.index, step]));
+      return {
+        ...review.scene,
+        steps: review.scene.steps.map((item) => {
+          const edit = edits.get(item.index);
+          return edit ? { ...item, title: edit.title, lines: edit.lines } : item;
+        }),
+      };
+    }
+
+    function unlockPlan() {
+      if (!descriptionBox.value.trim()) {
+        showStatus(status.describe, "Describe your lesson first.", true);
+        return false;
+      }
+      showStatus(status.describe, "");
+      setStage(1, "done");
+      if (stageState[2] === "locked") setStage(2, "active");
+      return true;
+    }
 
     document.querySelector("#sample").addEventListener("click", () => {
-      document.querySelector("#prompt").value = sample;
+      descriptionBox.value = sampleTopic;
+      descriptionBox.focus();
     });
 
-    document.querySelector("#refine").addEventListener("click", async () => {
-      const status = document.querySelector("#refine-status");
-      status.textContent = "Loading BERT and reading the prompt…";
-      const response = await fetch("/api/refine", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: document.querySelector("#prompt").value })
-      });
-      const body = await response.json();
-      if (!response.ok) {
-        status.textContent = body.error || "The prompt could not be refined.";
+    document.querySelector("#continue").addEventListener("click", () => {
+      if (unlockPlan()) goTo(2);
+    });
+
+    document.querySelector("#expand").addEventListener("click", async () => {
+      const brief = descriptionBox.value.trim();
+      if (!brief) {
+        showStatus(status.describe, "Write a topic first, like \"photosynthesis\" or \"Newton's laws\".", true);
         return;
       }
-      review = body;
-      document.querySelector("#script").value = body.script_text || "";
-      list(
-        findings,
-        [...(body.actions || []), ...(body.objects || [])].map((item) => `${item.label} (${item.score})`),
-        "No action or object stood out."
-      );
-      list(board, body.overlay_text || [], "No blackboard text was found.");
-      const scene = body.scene;
-      document.querySelector("#scene-source").textContent = scene ? `(${scene.source === "claude" ? "planned by " + scene.model : "offline rules"})` : "";
-      list(document.querySelector("#scene"), scene ? scene.steps.map((s) => `${s.title}: ${s.lines.join(" / ")}${s.props.length ? " | props: " + s.props.map((p) => p.kind).join(", ") : ""}`) : [], "Scene integration is off.");
-      limitations.replaceChildren();
-      for (const line of body.limitations || []) {
-        const note = document.createElement("p");
-        note.className = "note";
-        note.textContent = line;
-        limitations.append(note);
+      setBusy(true);
+      showStatus(status.describe, "Writing your description…");
+      try {
+        const { ok, body } = await post("/api/describe", { brief });
+        if (!ok) {
+          showStatus(status.describe, body.error || "We couldn't write that. Try rewording your topic.", true);
+          return;
+        }
+        descriptionBox.value = body.description;
+        unlockPlan();
+        showStatus(status.describe, "Here's a fuller description. Edit it if you like, then continue.");
+      } catch {
+        showStatus(status.describe, "Something went wrong. Please try again.", true);
+      } finally {
+        setBusy(false);
       }
-      document.querySelector("#review").hidden = false;
-      status.textContent = `Refined with ${body.model}. ${body.tokens.length} tokens. Edit the script, then generate.`;
     });
+
+    document.querySelector("#suggest").addEventListener("click", async () => {
+      if (!unlockPlan()) return;
+      setBusy(true);
+      showStatus(status.plan, "Suggesting steps…");
+      try {
+        const { ok, body } = await post("/api/suggest-actions", { description: descriptionBox.value });
+        if (!ok) {
+          showStatus(status.plan, body.error || "We couldn't suggest steps. Try writing them yourself.", true);
+          return;
+        }
+        actionsBox.value = body.actions_text;
+        showStatus(status.plan, "Edit these steps if you like, then build your lesson.");
+      } catch {
+        showStatus(status.plan, "Something went wrong. Please try again.", true);
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    async function buildLesson(target) {
+      if (!unlockPlan()) return;
+      setBusy(true);
+      showStatus(target, "Building your lesson…");
+      try {
+        const { ok, body } = await post("/api/refine", {
+          description: descriptionBox.value,
+          actions_text: actionsBox.value,
+          max_seconds: seconds(),
+        });
+        if (!ok) {
+          showStatus(target, body.error || "We couldn't build that lesson. Try rewording it.", true);
+          return;
+        }
+        review = body;
+        renderSteps(body);
+        renderTimeline(body);
+        updateLength();
+        showStatus(status.plan, "");
+        showStatus(status.review, "");
+        setStage(2, "done");
+        setStage(3, "active", "Ready to review");
+        setStage(4, "active", "Ready");
+        goTo(3);
+      } catch {
+        showStatus(target, "Something went wrong. Please try again.", true);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    document.querySelector("#build").addEventListener("click", () => buildLesson(status.plan));
+    document.querySelector("#rebuild").addEventListener("click", () => buildLesson(status.review));
+    secondsBox.addEventListener("input", updateLength);
 
     document.querySelector("#generate").addEventListener("click", async () => {
-      const status = document.querySelector("#generate-status");
-      const player = document.querySelector("#player");
+      if (!review) return;
+      const steps = readSteps();
+      if (!steps.some((step) => step.text.trim())) {
+        showStatus(status.generate, "Add what the presenter should say first.", true);
+        return;
+      }
+      setBusy(true);
       player.replaceChildren();
-      if (!review) {
-        status.textContent = "Refine a prompt first.";
-        return;
-      }
-      const seconds = document.querySelector("#max-seconds").textContent;
-      const plates = Math.max(1, (review.overlay_text || []).length);
-      status.textContent = `Submitting ${plates} green-screen plate(s), about ${seconds} seconds of speech in total. This render spends API credits.`;
-      const response = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          script_text: document.querySelector("#script").value,
+      done.hidden = true;
+      setStage(3, "done");
+      setStage(4, "active", "Creating…");
+      showStatus(status.generate, "Starting your video…");
+      try {
+        const { ok, body } = await post("/api/generate", {
           original_prompt: review.original_prompt,
-          overlay_text: review.overlay_text,
-          actions: review.actions,
-          objects: review.objects,
-          title: review.original_prompt,
-          scene: review.scene || null,
-          scene_integration: document.querySelector("#use-scene").checked
-        })
-      });
-      const body = await response.json();
-      if (body.script_text) document.querySelector("#script").value = body.script_text;
-      if (!response.ok) {
-        status.textContent = body.error || "HeyGen did not start a render.";
-        return;
+          steps: steps.map(({ index, text, cue }) => ({ index, text, cue })),
+          scene: editedScene(),
+          max_seconds: seconds(),
+        });
+        if (!ok) {
+          finish(body.error || "We couldn't start your video. Please try again.", true);
+          return;
+        }
+        const shortened = body.clipped ? " The script was shortened to fit the video length." : "";
+        showStatus(status.generate, `Creating your video. This usually takes a few minutes.${shortened}`);
+        poll(body.id);
+      } catch {
+        finish("Something went wrong. Please try again.", true);
       }
-      const limit = body.clipped ? " The script was shortened to stay inside the time limit." : "";
-      status.textContent = `Rendering ${body.id}.${limit} This usually takes a few minutes.`;
-      poll(body.id);
     });
 
+    document.querySelector("#draft-preview")?.addEventListener("click", async () => {
+      if (!review) return;
+      const steps = readSteps();
+      if (!steps.some((step) => step.text.trim())) {
+        showStatus(status.review, "Add what the presenter should say first.", true);
+        return;
+      }
+      setBusy(true);
+      showStatus(status.review, "Building a free draft preview…");
+      const draftPlayer = document.querySelector("#draft-player");
+      try {
+        const { ok, body } = await post("/api/draft", {
+          original_prompt: review.original_prompt,
+          steps: steps.map(({ index, text, cue }) => ({ index, text, cue })),
+          scene: editedScene(),
+          max_seconds: Math.min(seconds(), 8),
+        });
+        if (!ok) {
+          showStatus(status.review, body.error || "Draft preview failed.", true);
+          return;
+        }
+        showStatus(status.review, "Draft ready. Free pose preview — no paid render used.");
+        if (body.local_url && draftPlayer) {
+          const video = document.createElement("video");
+          video.controls = true;
+          video.src = body.local_url;
+          draftPlayer.replaceChildren(video);
+        }
+        if (body.timeline) renderTimeline({ timeline: body.timeline });
+      } catch {
+        showStatus(status.review, "Something went wrong building the draft.", true);
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    function finish(text, isError = false) {
+      showStatus(status.generate, text, isError);
+      setBusy(false);
+      if (isError) {
+        setStage(3, "active", "Ready to review");
+        setStage(4, "active", "Try again");
+      }
+    }
+
+    function showQuality(quality) {
+      const el = document.querySelector("#quality-report");
+      if (!el) return;
+      if (!quality || !quality.length) {
+        el.hidden = true;
+        el.textContent = "";
+        return;
+      }
+      el.hidden = false;
+      el.textContent = JSON.stringify(quality, null, 2);
+    }
+
     async function poll(id) {
-      const status = document.querySelector("#generate-status");
-      const response = await fetch(`/api/videos/${id}`);
-      const body = await response.json();
-      if (body.error && body.status !== "completed") {
-        status.textContent = body.error;
+      let body;
+      try {
+        const response = await fetch(`/api/videos/${id}`);
+        body = await response.json();
+      } catch {
+        setTimeout(() => poll(id), 5000);
         return;
       }
       if (body.local_url) {
-        const flagged = (body.quality || []).filter((q) => q.flagged).length;
-        status.textContent = flagged ? `Render complete. ${flagged} step(s) need a look: ${(body.quality.find((q) => q.flagged).warnings || []).join(" ")}` : "Render complete.";
+        finish("Your video is ready.");
+        setStage(4, "done", "Video ready");
         const video = document.createElement("video");
         video.controls = true;
         video.src = body.local_url;
-        document.querySelector("#player").replaceChildren(video);
+        player.replaceChildren(video);
+        document.querySelector("#download").href = body.local_url;
+        done.hidden = false;
+        showQuality(body.quality);
         return;
       }
-      if (body.status === "failed") {
-        status.textContent = body.failure_message || "HeyGen marked the video as failed.";
+      if (body.status === "failed" || (body.error && body.status !== "completed")) {
+        finish("Your video couldn't be created. Please try again.", true);
         return;
       }
-      status.textContent = body.detail || `Rendering ${id}: ${body.status || "in progress"}.`;
+      if (body.detail) showStatus(status.generate, body.detail);
       setTimeout(() => poll(id), 5000);
     }
+
+    document.querySelector("#restart").addEventListener("click", () => {
+      review = null;
+      descriptionBox.value = "";
+      actionsBox.value = "";
+      secondsBox.value = defaultSeconds;
+      stepsBox.replaceChildren();
+      player.replaceChildren();
+      done.hidden = true;
+      for (const target of Object.values(status)) showStatus(target, "");
+      setStage(1, "active");
+      for (const number of [2, 3, 4]) setStage(number, "locked");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      descriptionBox.focus();
+    });
   </script>
 </body>
 </html>

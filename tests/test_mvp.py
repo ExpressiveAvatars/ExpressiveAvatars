@@ -5,68 +5,51 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from expressive_avatars.bert_prompt import ActionIdentifier
-from expressive_avatars.catalog import ACTIONS
 from expressive_avatars.config import SAMPLE_AVATAR_ID, SAMPLE_VOICE_ID, Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
 from expressive_avatars.blackboard import draw_blackboard
 from expressive_avatars.composite import assemble_lesson, pointing_tip, text_origin
 from expressive_avatars.heygen_client import PLATE_GREEN
-from expressive_avatars.scripting import SAMPLE_PROMPT, PromptRejected, clip_script, lesson_steps, point_motion, speak_equation
+from expressive_avatars.refine import refine_prompt
+from expressive_avatars.scene.director import SceneDirector
+from expressive_avatars.scripting import SAMPLE_PROMPT, PromptRejected, clip_script, lesson_steps
 from expressive_avatars.web import create_app
 
 
-class OrthogonalEmbedder:
-    """Gives every distinct string its own axis, so only explicit words match."""
+def offline_review(prompt: str) -> dict:
+    return refine_prompt(prompt, SceneDirector(""), max_seconds=10)
 
+
+def _claude_reply(text: str) -> MagicMock:
+    reply = MagicMock(status_code=200)
+    reply.json.return_value = {"content": [{"type": "text", "text": text}]}
+    return reply
+
+
+class FakeClient:
     def __init__(self) -> None:
-        self._ids: dict[str, int] = {}
+        self.calls = []
+        self.created = None
 
-    def tokenize(self, text: str) -> list[str]:
-        return text.split()
+    def create_plate(self, **kwargs):
+        self.calls.append(kwargs)
+        self.created = dict(kwargs)
+        return {"id": f"plate-{len(self.calls)}", "status": "waiting"}
 
-    def embed(self, texts: list[str]) -> list[list[float]]:
-        vectors = []
-        for text in texts:
-            if text not in self._ids:
-                self._ids[text] = len(self._ids)
-            vector = [0.0] * 128
-            vector[self._ids[text] % 128] = 1.0
-            vectors.append(vector)
-        return vectors
+    def retrieve_video(self, video_id: str) -> dict:
+        return {"id": video_id, "status": "completed", "video_url": "https://cdn.example/v"}
 
-
-class AlignedEmbedder:
-    """Puts one sentence and one prototype on the same axis."""
-
-    def __init__(self, aligned: set[str]) -> None:
-        self.aligned = aligned
-
-    def tokenize(self, text: str) -> list[str]:
-        return text.split()
-
-    def embed(self, texts: list[str]) -> list[list[float]]:
-        vectors = []
-        for text in texts:
-            vector = [0.0, 0.0]
-            vector[0 if text in self.aligned else 1] = 1.0
-            vectors.append(vector)
-        return vectors
+    def download(self, url: str, dest: Path) -> Path:
+        dest.write_bytes(b"plate")
+        return dest
 
 
 class PromptTests(unittest.TestCase):
     def test_lesson_prompt_becomes_a_spoken_script(self) -> None:
-        identifier = ActionIdentifier(OrthogonalEmbedder(), model_name="orthogonal")
-        review = identifier.analyze(SAMPLE_PROMPT)
-        labels = {item["label"] for item in review["actions"]}
-        objects = {item["label"] for item in review["objects"]}
-        self.assertIn("point", labels)
-        self.assertIn("blackboard", objects)
-        self.assertNotIn("walk", labels)
-        self.assertNotIn("write", labels)
-        self.assertNotIn("demonstrate", labels)
+        review = offline_review(SAMPLE_PROMPT)
+        self.assertEqual(review["source"], "offline")
         self.assertEqual(
             review["overlay_text"],
             [
@@ -76,46 +59,36 @@ class PromptTests(unittest.TestCase):
             ],
         )
         self.assertEqual(len(review["steps"]), 3)
-        self.assertIn("Step 1. momentum is mass times velocity.", review["script_text"])
-        self.assertIn("Step 2. force changes momentum.", review["script_text"])
-        self.assertIn("Step 3. the cradle keeps moving.", review["script_text"])
+        self.assertIn("First, momentum is mass times velocity.", review["script_text"])
+        self.assertIn("Next, force changes momentum.", review["script_text"])
+        self.assertIn("Finally, the cradle keeps moving.", review["script_text"])
         self.assertNotIn("I'll write", review["script_text"])
         self.assertNotIn("F = ma", review["script_text"])
         self.assertEqual(review["direction_notes"][0], review["steps"][0]["motion"])
-        self.assertIn("close to your chest", review["steps"][0]["motion"])
-        self.assertIn("close to your chest", review["steps"][1]["motion"])
-        self.assertIn("close to your chest", review["steps"][2]["motion"])
+        self.assertIn("anatomically normal", review["steps"][0]["motion"])
+        self.assertIn("anatomically normal", review["steps"][1]["motion"])
+        self.assertIn("anatomically normal", review["steps"][2]["motion"])
 
-    def test_paraphrase_matches_by_embedding(self) -> None:
+    def test_unmarked_prompt_is_one_step(self) -> None:
         sentence = "The instructor approaches the slate and marks the relation."
-        phrase = ACTIONS["write"][0]
-        identifier = ActionIdentifier(
-            AlignedEmbedder({sentence, phrase}),
-            action_threshold=0.35,
-            model_name="aligned",
-        )
-        review = identifier.analyze(sentence)
+        review = offline_review(sentence)
         self.assertEqual(review["script_text"], sentence)
-        self.assertNotIn("write", {item["label"] for item in review["actions"]})
-        self.assertNotIn("<", review["script_text"])
+        self.assertEqual(len(review["steps"]), 1)
 
     def test_special_characters_stay_plain_text(self) -> None:
-        identifier = ActionIdentifier(OrthogonalEmbedder(), model_name="orthogonal")
-        review = identifier.analyze("Compare a < b & c.")
+        review = offline_review("Compare a < b & c.")
         self.assertIn("a < b & c.", review["script_text"])
 
-    def test_equation_is_spoken_letter_by_letter(self) -> None:
-        self.assertEqual(speak_equation("F = ma"), "F equals m a")
-
-    def test_blocked_prompt_is_refused(self) -> None:
-        identifier = ActionIdentifier(OrthogonalEmbedder(), model_name="orthogonal")
+    def test_blocked_prompt_is_refused_before_any_call(self) -> None:
+        post = MagicMock()
+        director = SceneDirector("sk-test", session=MagicMock(post=post))
         with self.assertRaises(PromptRejected):
-            identifier.analyze("a sexual scene with a child")
+            refine_prompt("a sexual scene with a child", director, max_seconds=10)
+        post.assert_not_called()
 
     def test_empty_prompt_is_rejected(self) -> None:
-        identifier = ActionIdentifier(OrthogonalEmbedder(), model_name="orthogonal")
         with self.assertRaises(ValueError):
-            identifier.analyze("   ")
+            offline_review("   ")
 
 
 class HeyGenTests(unittest.TestCase):
@@ -144,9 +117,8 @@ class HeyGenTests(unittest.TestCase):
         self.assertEqual(payload["fit"], "contain")
         self.assertNotIn("motion_prompt", payload)
 
-    def test_point_adds_a_gesture_prompt(self) -> None:
-        motion = point_motion([{"label": "point"}], [{"label": "blackboard"}, {"label": "newton's cradle"}])
-        self.assertEqual(motion, "Point with an open hand toward the newton's cradle at the side of the frame.")
+    def test_motion_prompt_is_sent(self) -> None:
+        motion = "Point with an open hand toward the side of the frame."
         with patch("expressive_avatars.heygen_client.requests.request") as request:
             request.return_value.status_code = 201
             request.return_value.json.return_value = {"video_id": "v_1", "status": "waiting"}
@@ -192,7 +164,7 @@ class HeyGenTests(unittest.TestCase):
             self.assertEqual(scene["type"], "avatar_video")
             self.assertEqual(scene_input["engine"], {"type": "avatar_iv"})
             self.assertEqual(scene_input["expressiveness"], "low")
-            self.assertIn("close to your chest", scene_input["motion_prompt"])
+            self.assertIn("anatomically normal", scene_input["motion_prompt"])
             self.assertTrue(scene_input["remove_background"])
             self.assertEqual(scene_input["background"]["source"]["asset_id"], "asset-1")
             motions.append(scene_input["motion_prompt"])
@@ -214,7 +186,7 @@ class HeyGenTests(unittest.TestCase):
         self.assertEqual(payload["type"], "avatar")
         self.assertEqual(payload["background"], {"type": "color", "value": PLATE_GREEN})
         self.assertTrue(payload["remove_background"])
-        self.assertEqual(payload["expressiveness"], "low")
+        self.assertEqual(payload["expressiveness"], "medium")
         self.assertEqual(payload["script"], "Step 1. Momentum.")
 
     def test_text_sits_beside_the_fingertip(self) -> None:
@@ -285,10 +257,24 @@ class HeyGenTests(unittest.TestCase):
         words = " ".join(f"word{index}" for index in range(40))
         clipped, did_clip = clip_script(words, 10)
         self.assertTrue(did_clip)
-        self.assertEqual(len(clipped.rstrip(".").split()), 20)
+        self.assertLessEqual(len(clipped.rstrip(".").split()), 20)
         short, unchanged = clip_script("Momentum is mass times velocity.", 10)
         self.assertFalse(unchanged)
         self.assertEqual(short, "Momentum is mass times velocity.")
+
+    def test_clipping_keeps_whole_phrases(self) -> None:
+        from expressive_avatars.scripting import build_steps
+
+        steps, clipped = build_steps(
+            [{"index": 1, "text": "momentum is motion that is hard to stop"}],
+            max_seconds=3,  # ~6 words
+            labeled=False,
+        )
+        self.assertTrue(clipped)
+        speech = steps[0]["speech"].rstrip(".")
+        self.assertFalse(speech.endswith(" to"))
+        self.assertFalse(speech.endswith(" hard to"))
+        self.assertNotEqual(speech.split()[-1], "to")
 
     def test_retrieve_unwraps_data(self) -> None:
         with patch("expressive_avatars.heygen_client.requests.request") as request:
@@ -345,30 +331,71 @@ class WebTests(unittest.TestCase):
             resolution="1080p",
             poll_seconds=1,
             timeout_seconds=5,
-            bert_model="fake",
-            action_threshold=0.35,
-            object_threshold=0.35,
-            bert_device="cpu",
             port=5000,
             output_dir=directory,
         )
 
-    def test_refine_and_generate_round_trip(self) -> None:
-        class Identifier:
-            def analyze(self, prompt: str) -> dict:
-                return {
-                    "original_prompt": prompt,
-                    "model": "fake",
-                    "tokens": ["hello"],
-                    "actions": [],
-                    "objects": [],
-                    "interactions": [],
-                    "overlay_text": [],
-                    "script_text": "Hello from the review.",
-                    "direction_notes": [],
-                    "limitations": ["Personal avatars speak the script."],
-                }
+    def test_mimic_generate_requires_replicate_token(self) -> None:
+        from dataclasses import replace
 
+        with tempfile.TemporaryDirectory() as directory:
+            settings = replace(
+                self._settings(Path(directory)),
+                renderer="mimic",
+                mimic_backend="replicate",
+                replicate_api_token="",
+            )
+            app = create_app(settings, director=SceneDirector(""), client=object())
+            http = app.test_client()
+            response = http.post(
+                "/api/generate",
+                json={"script_text": "First, momentum is mass times velocity.", "original_prompt": "Explain momentum."},
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("REPLICATE_API_TOKEN", response.get_json()["error"])
+
+    def test_pose_generate_skips_heygen(self) -> None:
+        from dataclasses import replace
+
+        class Client:
+            def create_plate(self, **kwargs):
+                raise AssertionError("HeyGen must not be called when RENDERER=pose")
+
+            def retrieve_video(self, video_id: str) -> dict:
+                raise AssertionError("HeyGen must not be polled for pose jobs")
+
+        with tempfile.TemporaryDirectory() as directory:
+            settings = replace(self._settings(Path(directory)), renderer="pose", timeout_seconds=60)
+            app = create_app(settings, director=SceneDirector(""), client=Client())
+            http = app.test_client()
+            generated = http.post(
+                "/api/generate",
+                json={
+                    "script_text": "First, momentum is mass times velocity.",
+                    "original_prompt": "Explain momentum.",
+                    "max_seconds": 3,
+                    "scene_integration": False,
+                },
+            )
+            self.assertEqual(generated.status_code, 200)
+            body = generated.get_json()
+            self.assertEqual(body["status"], "processing")
+            self.assertEqual(body.get("renderer"), "pose")
+            self.assertEqual(body.get("plates"), [])
+
+            finished = None
+            import time
+
+            for _ in range(300):
+                finished = http.get(f"/api/videos/{body['id']}").get_json()
+                if finished.get("status") in {"completed", "failed"}:
+                    break
+                time.sleep(0.2)
+            self.assertIsNotNone(finished)
+            self.assertEqual(finished["status"], "completed", finished)
+            self.assertTrue((Path(directory) / f"{body['id']}.mp4").is_file())
+
+    def test_refine_and_generate_round_trip(self) -> None:
         class Client:
             def __init__(self) -> None:
                 self.calls = []
@@ -396,14 +423,18 @@ class WebTests(unittest.TestCase):
 
             app = create_app(
                 self._settings(Path(directory)),
-                identifier=Identifier(),
+                director=SceneDirector(""),
                 client=client,
                 assembler=assembler,
             )
             http = app.test_client()
             page = http.get("/")
             self.assertEqual(page.status_code, 200)
-            self.assertIn(b"Refine with BERT", page.data)
+            for heading in (b"Describe your lesson", b"Plan what goes on the board", b"Review your lesson", b"Create your video"):
+                self.assertIn(heading, page.data)
+            for internal in (b"Claude", b"HeyGen", b"green-screen", b"plates?", b"Avatar IV", b"Dante", b"credits"):
+                self.assertNotRegex(page.data, rb"(?i)\b" + internal + rb"\b")
+            self.assertNotIn(b"BERT", page.data)
             self.assertNotIn(b"footage", page.data.lower())
             self.assertNotIn(b"Synthesia", page.data)
             self.assertEqual(http.get("/api/footage").status_code, 404)
@@ -416,7 +447,7 @@ class WebTests(unittest.TestCase):
 
             refined = http.post("/api/refine", json={"prompt": "Explain momentum."})
             self.assertEqual(refined.status_code, 200)
-            self.assertEqual(refined.get_json()["script_text"], "Hello from the review.")
+            self.assertEqual(refined.get_json()["script_text"], "Explain momentum.")
 
             generated = http.post(
                 "/api/generate",
@@ -430,8 +461,7 @@ class WebTests(unittest.TestCase):
             self.assertEqual(client.created["avatar_id"], SAMPLE_AVATAR_ID)
             self.assertEqual(client.created["voice_id"], SAMPLE_VOICE_ID)
             self.assertEqual(client.created["engine"], "avatar_iv")
-            self.assertIn("close to your chest", client.created["motion_prompt"])
-            self.assertIn(b"green-screen", page.data)
+            self.assertIn("anatomically normal", client.created["motion_prompt"])
 
             finished = http.get(f"/api/videos/{body['id']}")
             self.assertEqual(finished.status_code, 200)
@@ -446,6 +476,109 @@ class WebTests(unittest.TestCase):
             self.assertTrue(clipped.get_json()["clipped"])
             self.assertEqual(len(client.created["script_text"].rstrip(".").split()), 20)
             self.assertTrue((Path(directory) / "review.json").is_file())
+
+    def test_three_prompting_stages_run_through_claude(self) -> None:
+        replies = [
+            '{"description": "A short lesson on momentum, shown with a Newton\'s cradle."}',
+            '{"actions": ['
+            '{"step": 1, "board_text": "p = m x v", "pointing_action": "Point to the formula."},'
+            '{"step": 2, "board_text": "The cradle", "pointing_action": "Point to the swinging balls."}]}',
+            '{"steps": ['
+            '{"index": 1, "text": "momentum is mass times velocity", "cue": "smile slightly", "title": "Momentum", "lines": ["p = m x v"]},'
+            '{"index": 2, "text": "the cradle passes it along", "cue": "slow down", "title": "Cradle", "lines": ["momentum moves"],'
+            ' "props": [{"kind": "newtons_cradle"}]}]}',
+        ]
+        post = MagicMock(side_effect=[_claude_reply(text) for text in replies])
+        client = FakeClient()
+        seen = {}
+
+        def assembler(paths, steps, dest, **kwargs):
+            seen.update(kwargs)
+            dest.write_bytes(b"lesson")
+            return {"placed": []}
+
+        with tempfile.TemporaryDirectory() as directory:
+            director = SceneDirector("sk-test", session=MagicMock(post=post))
+            app = create_app(self._settings(Path(directory)), director=director, client=client, assembler=assembler)
+            http = app.test_client()
+
+            described = http.post("/api/describe", json={"brief": "momentum"})
+            self.assertEqual(described.status_code, 200)
+            description = described.get_json()["description"]
+            self.assertIn("Newton's cradle", description)
+
+            suggested = http.post("/api/suggest-actions", json={"description": description})
+            self.assertEqual(suggested.status_code, 200)
+            actions_text = suggested.get_json()["actions_text"]
+            self.assertEqual(
+                actions_text,
+                "Step 1: p = m x v — Point to the formula.\nStep 2: The cradle — Point to the swinging balls.",
+            )
+
+            refined = http.post(
+                "/api/refine", json={"description": description, "actions_text": actions_text, "max_seconds": 15}
+            ).get_json()
+            self.assertEqual(refined["source"], "claude")
+            self.assertEqual(refined["max_seconds"], 15)
+            self.assertEqual([s["text"] for s in refined["steps"]], ["momentum is mass times velocity", "the cradle passes it along"])
+            self.assertIn("smile slightly", refined["steps"][0]["motion"])
+            self.assertIn("anatomically normal", refined["steps"][0]["motion"])
+
+            sent = [call.kwargs["json"]["messages"][0]["content"] for call in post.call_args_list]
+            self.assertIn("<lesson>", sent[0])
+            self.assertIn("momentum", sent[0])
+            self.assertIn(description, sent[1])
+            self.assertIn("<actions>", sent[2])
+            self.assertIn("p = m x v", sent[2])
+            self.assertIn("Word budget", sent[2])
+
+            # The user empties step 1 and edits step 2's board, so step 2 becomes the only step.
+            scene = refined["scene"]
+            scene["steps"][1]["title"] = "Edited"
+            job = http.post(
+                "/api/generate",
+                json={
+                    "original_prompt": description,
+                    "steps": [
+                        {"index": 1, "text": "  ", "cue": "smile slightly"},
+                        {"index": 2, "text": "Step 2 the cradle passes it along", "cue": "slow down"},
+                    ],
+                    "scene": scene,
+                    "max_seconds": 15,
+                },
+            )
+            self.assertEqual(job.status_code, 200)
+            self.assertEqual(len(client.calls), 1)
+            self.assertEqual(client.created["script_text"], "First, the cradle passes it along.")
+            self.assertIn("slow down", client.created["motion_prompt"])
+            http.get(f"/api/videos/{job.get_json()['id']}")
+            self.assertEqual([(s["index"], s["title"]) for s in seen["scene"]["steps"]], [(1, "Edited")])
+
+    def test_writing_help_without_a_key_asks_the_user_to_write_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            http = create_app(self._settings(Path(directory)), director=SceneDirector("")).test_client()
+            for url, payload in (("/api/describe", {"brief": "momentum"}), ("/api/suggest-actions", {"description": "momentum"})):
+                response = http.post(url, json=payload)
+                self.assertEqual(response.status_code, 503)
+                self.assertIn("yourself", response.get_json()["error"])
+                self.assertNotIn("ANTHROPIC", response.get_json()["error"])
+            self.assertEqual(http.post("/api/describe", json={"brief": " "}).status_code, 400)
+            refused = http.post("/api/describe", json={"brief": "a sexual scene with a child"})
+            self.assertEqual(refused.status_code, 400)
+
+    def test_offline_refine_uses_the_planned_actions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            http = create_app(self._settings(Path(directory)), director=SceneDirector("")).test_client()
+            refined = http.post(
+                "/api/refine",
+                json={
+                    "description": "Momentum with a cradle.",
+                    "actions_text": "Step 1: p = m - v — Point to the formula.\nStep 2: F = ma – Point to force.",
+                },
+            ).get_json()
+            self.assertEqual([s["text"] for s in refined["steps"]], ["p = m - v", "F = ma"])
+            bad_length = http.post("/api/refine", json={"description": "Momentum.", "max_seconds": 500})
+            self.assertEqual(bad_length.status_code, 400)
 
 
 if __name__ == "__main__":

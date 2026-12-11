@@ -1,0 +1,5 @@
+runpod>=1.6.0
+requests>=2.32.0
+pillow>=10.4.0
+# Keep numpy <2 for onnxruntime-gpu (DWPose) used by MimicMotion.
+numpy>=1.26,<2

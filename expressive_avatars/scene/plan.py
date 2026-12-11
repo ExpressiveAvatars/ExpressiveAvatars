@@ -33,15 +33,7 @@ MAX_LABEL_CHARS = 8
 # The chalk font has no glyph for these, so they are swapped for plain text.
 _GLYPH_FALLBACK = {"→": "->", "←": "<-", "Δ": "d", "Σ": "sum", "·": "*", " ": " "}
 
-# Catalog labels from the BERT stage (catalog.OBJECTS) and the prop each one maps to.
-OBJECT_TO_PROP = {
-    "newton's cradle": "newtons_cradle",
-    "wrench": "wrench",
-    "ball": "ball",
-    "book": "book",
-}
-
-# Words in a step that suggest a prop when no BERT object label covers it.
+# Words in a step that suggest a prop when the offline rules plan the scene.
 _KEYWORD_TO_PROP = (
     (re.compile(r"\b(?:newton'?s?\s+cradle|cradle|pendulum)\b", re.I), "newtons_cradle"),
     (re.compile(r"\b(?:wrench|spanner)\b", re.I), "wrench"),
@@ -64,6 +56,8 @@ def clean_text(value: Any, limit: int) -> str:
     for old, new in _GLYPH_FALLBACK.items():
         text = text.replace(old, new)
     text = re.sub(r"[\x00-\x1f\x7f]", " ", text)
+    # Drop decorative quotes the model sometimes wraps around a single word.
+    text = text.replace('"', "").replace("“", "").replace("”", "")
     text = re.sub(r"\s+", " ", text).strip()
     return text[:limit].rstrip()
 
@@ -114,9 +108,11 @@ def validate_plan(raw: Any, steps: list[dict], *, source: str = "claude", model:
     cleaned: list[dict] = []
     for step in steps[:MAX_STEPS]:
         item = by_index.get(step["index"], {})
+        # A line that is too long wraps onto the next line instead of being cut mid-word.
         lines = [
-            clean_text(line, MAX_LINE_CHARS)
+            clean_text(part, MAX_LINE_CHARS)
             for line in (item.get("lines") if isinstance(item.get("lines"), list) else [])
+            for part in default_lines(line if isinstance(line, str) else "")
         ]
         lines = [line for line in lines if line][:MAX_LINES]
         title = clean_text(item.get("title"), MAX_TITLE_CHARS) or f"Step {step['index']}"
@@ -136,7 +132,7 @@ def validate_plan(raw: Any, steps: list[dict], *, source: str = "claude", model:
                 "lines": lines,
                 "highlight": int(_clamp(item.get("highlight"), -1, len(lines) - 1, -1)),
                 "props": props,
-                "connector": bool(item.get("connector", True)),
+                "connector": False,
             }
         )
     plan = {"source": source, "model": model, "theme": "chalkboard", "steps": cleaned, "notes": []}
@@ -165,13 +161,9 @@ def default_lines(text: str) -> list[str]:
     return lines[:MAX_LINES]
 
 
-def props_for_step(step_text: str, object_labels: list[str]) -> list[dict]:
-    """Offline prop choice: BERT object labels first, then keywords in the step text."""
+def props_for_step(step_text: str) -> list[dict]:
+    """Offline prop choice from keywords in the step text."""
     kinds: list[str] = []
-    for label in object_labels:
-        kind = OBJECT_TO_PROP.get(label)
-        if kind and kind not in kinds:
-            kinds.append(kind)
     for pattern, kind in _KEYWORD_TO_PROP:
         if pattern.search(step_text) and kind not in kinds:
             kinds.append(kind)
@@ -186,9 +178,8 @@ def props_for_step(step_text: str, object_labels: list[str]) -> list[dict]:
     return props
 
 
-def fallback_plan(steps: list[dict], object_labels: list[str] | None = None, note: str = "") -> dict:
+def fallback_plan(steps: list[dict], note: str = "") -> dict:
     """The plan used when no API key is set or the model call fails. No network."""
-    labels = object_labels or []
     out = []
     for step in steps[:MAX_STEPS]:
         text = step.get("text") or ""
@@ -198,8 +189,8 @@ def fallback_plan(steps: list[dict], object_labels: list[str] | None = None, not
                 "title": f"Step {step['index']}",
                 "lines": default_lines(text) or [clean_text(text, MAX_LINE_CHARS)],
                 "highlight": -1,
-                "props": props_for_step(text, labels),
-                "connector": True,
+                "props": props_for_step(text),
+                "connector": False,
             }
         )
     notes = [note] if note else []

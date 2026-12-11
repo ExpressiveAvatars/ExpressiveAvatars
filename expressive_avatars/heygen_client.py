@@ -79,8 +79,9 @@ class HeyGenClient:
         resolution: str = "1080p",
         engine: str = "avatar_iv",
         motion_prompt: str = "",
+        expressiveness: str = "medium",
     ) -> dict:
-        """One lesson step on a flat green screen, so the fingertip can be found locally."""
+        """Green-screen plate for local keying. One call can cover the whole lesson."""
         return self.create_video(
             script_text=script_text,
             avatar_id=avatar_id,
@@ -92,7 +93,7 @@ class HeyGenClient:
             engine=engine,
             motion_prompt=motion_prompt,
             remove_background=True,
-            expressiveness="low",
+            expressiveness=expressiveness or "medium",
         )
 
     def upload_image(self, image: bytes) -> str:
