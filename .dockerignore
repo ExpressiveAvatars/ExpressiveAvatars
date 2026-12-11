@@ -1,0 +1,9 @@
+.git
+.venv
+.env
+.cache
+outputs
+tests
+__pycache__
+*.py[codz]
+.DS_Store
