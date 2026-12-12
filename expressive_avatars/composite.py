@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import shutil
 import subprocess
 import urllib.request
@@ -94,6 +95,8 @@ def detect_fingertip(video_path: Path, work: Path | None = None) -> tuple[float,
         [
             "ffmpeg",
             "-y",
+            "-threads",
+            "2",
             "-i",
             str(video_path),
             "-vf",
@@ -120,6 +123,7 @@ def detect_fingertip(video_path: Path, work: Path | None = None) -> tuple[float,
             tips.extend(_hand_tips(result))
     finally:
         landmarker.close()
+        gc.collect()
     return pointing_tip(tips)
 
 
@@ -169,6 +173,8 @@ def _key_plate(plate: Path, board: Path, dest: Path) -> None:
             "0:a?",
             "-c:v",
             "libx264",
+            "-threads",
+            "2",
             "-pix_fmt",
             "yuv420p",
             "-c:a",

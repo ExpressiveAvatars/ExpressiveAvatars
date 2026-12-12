@@ -634,6 +634,97 @@ class WebTests(unittest.TestCase):
             bad = http.post("/api/generate", json={"steps": long_steps, "max_seconds": 999})
             self.assertEqual(bad.status_code, 400)
 
+    def test_slow_composite_runs_once_in_background_and_survives_repeated_polls(self) -> None:
+        import threading
+        import time
+
+        class Client:
+            def create_plate(self, **kwargs):
+                return {"id": "plate-1", "status": "waiting"}
+
+            def retrieve_video(self, video_id: str) -> dict:
+                return {"id": video_id, "status": "completed", "video_url": "https://cdn.example/v"}
+
+            def download(self, url: str, dest: Path) -> Path:
+                dest.write_bytes(b"plate")
+                return dest
+
+        gate = threading.Event()
+        calls = 0
+
+        def slow_assembler(paths, steps, dest, **kwargs):
+            nonlocal calls
+            calls += 1
+            gate.wait(timeout=5)
+            dest.write_bytes(b"lesson")
+            return {"placed": []}
+
+        with tempfile.TemporaryDirectory() as directory:
+            app = create_app(
+                self._settings(Path(directory)),
+                prompter=FrontierPrompter(""),
+                client=Client(),
+                assembler=slow_assembler,
+                scene_director=SceneDirector(""),
+            )
+            http = app.test_client()
+            generated = http.post(
+                "/api/generate",
+                json={"steps": [{"index": 1, "board": "Step 1: a", "speech": "Hello.", "motion": DEFAULT_POINT_MOTION}]},
+            ).get_json()
+            job_id = generated["id"]
+
+            first = http.get(f"/api/videos/{job_id}").get_json()
+            second = http.get(f"/api/videos/{job_id}").get_json()
+            self.assertEqual(first["status"], "processing")
+            self.assertEqual(second["status"], "processing")
+            self.assertEqual(calls, 1)
+
+            gate.set()
+            for _ in range(40):
+                done = http.get(f"/api/videos/{job_id}").get_json()
+                if done["status"] == "completed":
+                    break
+                time.sleep(0.05)
+            self.assertEqual(done["status"], "completed")
+            self.assertEqual(done["local_url"], f"/downloads/{job_id}.mp4")
+            self.assertEqual(calls, 1)
+
+    def test_repeated_restart_attempts_stop_with_failure(self) -> None:
+        class Client:
+            def create_plate(self, **kwargs):
+                return {"id": "plate-1", "status": "waiting"}
+
+            def retrieve_video(self, video_id: str) -> dict:
+                return {"id": video_id, "status": "completed", "video_url": "https://cdn.example/v"}
+
+            def download(self, url: str, dest: Path) -> Path:
+                dest.write_bytes(b"plate")
+                return dest
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            app = create_app(
+                self._settings(out),
+                prompter=FrontierPrompter(""),
+                client=Client(),
+                assembler=lambda *a, **k: {"placed": []},
+                scene_director=SceneDirector(""),
+            )
+            http = app.test_client()
+            job_id = http.post(
+                "/api/generate",
+                json={"steps": [{"index": 1, "board": "Step 1: a", "speech": "Hello.", "motion": DEFAULT_POINT_MOTION}]},
+            ).get_json()["id"]
+            job_file = out / "jobs" / f"{job_id}.json"
+            data = json.loads(job_file.read_text())
+            data["composite_attempts"] = 3
+            job_file.write_text(json.dumps(data))
+
+            res = http.get(f"/api/videos/{job_id}").get_json()
+            self.assertEqual(res["status"], "failed")
+            self.assertIn("720p", res["failure_message"])
+
 
 if __name__ == "__main__":
     unittest.main()

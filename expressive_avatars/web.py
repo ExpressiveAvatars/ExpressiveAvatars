@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import uuid
@@ -28,6 +29,7 @@ from expressive_avatars.scripting import (
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _DOWNLOADS = threading.Lock()
+_MAX_COMPOSITE_ATTEMPTS = 3
 
 
 def create_app(
@@ -40,6 +42,9 @@ def create_app(
     settings = settings or Settings.from_env()
     app = Flask(__name__, template_folder=str(Path(__file__).parent / "templates"))
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
+    jobs_lock = threading.Lock()
+    active_jobs: dict[str, threading.Thread] = {}
+    job_details: dict[str, str] = {}
 
     def frontier() -> FrontierPrompter:
         if prompter is not None:
@@ -235,7 +240,17 @@ def create_app(
             abort(404)
         job = _read_job(settings.output_dir, video_id)
         if job is not None:
-            return jsonify(_lesson_status(settings, api(), job, assembler))
+            return jsonify(
+                _lesson_status(
+                    settings,
+                    api(),
+                    job,
+                    assembler,
+                    jobs_lock=jobs_lock,
+                    active_jobs=active_jobs,
+                    job_details=job_details,
+                )
+            )
         try:
             video = api().retrieve_video(video_id)
         except HeyGenError as exc:
@@ -276,13 +291,103 @@ def _parse_max_seconds(raw, default: int) -> int:
     return value
 
 
-def _lesson_status(settings: Settings, client, job: dict, assembler) -> dict:
+def _completed_payload(job_id: str, job: dict) -> dict:
+    return {
+        "id": job_id,
+        "status": "completed",
+        "local_url": f"/downloads/{job_id}.mp4",
+        "quality": job.get("quality", []),
+    }
+
+
+def _failed_payload(job_id: str, job: dict) -> dict:
+    return {
+        "id": job_id,
+        "status": "failed",
+        "failure_message": job.get("error") or "A plate failed.",
+    }
+
+
+def _run_composite(
+    settings: Settings,
+    client,
+    job: dict,
+    plates: list[dict],
+    assembler,
+    *,
+    jobs_lock: threading.Lock,
+    active_jobs: dict[str, threading.Thread],
+    job_details: dict[str, str],
+) -> None:
+    job_id = job["id"]
+    destination = settings.output_dir / f"{job_id}.mp4"
+    try:
+        with _DOWNLOADS:
+            if not destination.is_file():
+                with jobs_lock:
+                    job_details[job_id] = "Downloading green-screen plates..."
+                paths = []
+                for plate, video in zip(job["plates"], plates):
+                    path = settings.output_dir / f"{plate['video_id']}.mp4"
+                    if not path.is_file():
+                        client.download(video["video_url"], path)
+                    paths.append(path)
+                with jobs_lock:
+                    job_details[job_id] = f"Compositing {len(paths)} step(s) onto the chalkboard..."
+                if assembler is not None:
+                    chosen = assembler
+                else:
+                    chosen = integrate_lesson if job.get("scene") else assemble_lesson
+                extra = {"scene": job["scene"]} if job.get("scene") else {}
+                result = chosen(paths, job["steps"], destination, **extra)
+                if isinstance(result, dict) and result.get("quality"):
+                    job["quality"] = result["quality"]
+                try:
+                    archive_lesson(settings.output_dir, destination, _lesson_meta(job))
+                except OSError:
+                    pass  # The history copy is a convenience. The lesson itself is already saved.
+        job["status"] = "completed"
+        job["saved_at"] = now_iso()
+        _write_job(settings.output_dir, job)
+    except Exception as exc:
+        job["status"] = "failed"
+        job["error"] = str(exc) or "Lesson compositing failed."
+        _write_job(settings.output_dir, job)
+    finally:
+        with jobs_lock:
+            active_jobs.pop(job_id, None)
+            job_details.pop(job_id, None)
+
+
+def _lesson_status(
+    settings: Settings,
+    client,
+    job: dict,
+    assembler,
+    *,
+    jobs_lock: threading.Lock | None = None,
+    active_jobs: dict[str, threading.Thread] | None = None,
+    job_details: dict[str, str] | None = None,
+) -> dict:
     job_id = job["id"]
     destination = settings.output_dir / f"{job_id}.mp4"
     if job.get("status") == "completed" and destination.is_file():
-        return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4", "quality": job.get("quality", [])}
+        return _completed_payload(job_id, job)
     if job.get("status") == "failed":
-        return {"id": job_id, "status": "failed", "failure_message": job.get("error") or "A plate failed."}
+        return _failed_payload(job_id, job)
+
+    jobs_lock = jobs_lock or threading.Lock()
+    active_jobs = active_jobs if active_jobs is not None else {}
+    job_details = job_details if job_details is not None else {}
+
+    with jobs_lock:
+        worker = active_jobs.get(job_id)
+        if worker is not None and worker.is_alive():
+            return {
+                "id": job_id,
+                "status": "processing",
+                "detail": job_details.get(job_id, "Compositing lesson onto the chalkboard..."),
+            }
 
     plates = []
     ready = 0
@@ -308,34 +413,57 @@ def _lesson_status(settings: Settings, client, job: dict, assembler) -> dict:
             "detail": f"Green-screen plate {ready + 1} of {len(job['plates'])} is still rendering.",
         }
 
-    with _DOWNLOADS:
-        if destination.is_file():
-            return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4"}
-        try:
-            paths = []
-            for plate, video in zip(job["plates"], plates):
-                path = settings.output_dir / f"{plate['video_id']}.mp4"
-                if not path.is_file():
-                    client.download(video["video_url"], path)
-                paths.append(path)
-            if assembler is not None:
-                chosen = assembler
-            else:
-                chosen = integrate_lesson if job.get("scene") else assemble_lesson
-            extra = {"scene": job["scene"]} if job.get("scene") else {}
-            result = chosen(paths, job["steps"], destination, **extra)
-            if isinstance(result, dict) and result.get("quality"):
-                job["quality"] = result["quality"]
-        except (HeyGenError, CompositeError, OSError) as exc:
-            return {"id": job_id, "status": "processing", "detail": str(exc)}
-        try:
-            archive_lesson(settings.output_dir, destination, _lesson_meta(job))
-        except OSError:
-            pass  # The history copy is a convenience. The lesson itself is already saved.
-    job["status"] = "completed"
-    job["saved_at"] = now_iso()
-    _write_job(settings.output_dir, job)
-    return {"id": job_id, "status": "completed", "local_url": f"/downloads/{job_id}.mp4", "quality": job.get("quality", [])}
+    with jobs_lock:
+        worker = active_jobs.get(job_id)
+        if worker is not None and worker.is_alive():
+            return {
+                "id": job_id,
+                "status": "processing",
+                "detail": job_details.get(job_id, "Compositing lesson onto the chalkboard..."),
+            }
+        latest = _read_job(settings.output_dir, job_id) or job
+        if latest.get("status") == "completed" and destination.is_file():
+            return _completed_payload(job_id, latest)
+        if latest.get("status") == "failed":
+            return _failed_payload(job_id, latest)
+
+        attempts = int(latest.get("composite_attempts", 0))
+        if attempts >= _MAX_COMPOSITE_ATTEMPTS:
+            latest["status"] = "failed"
+            latest["error"] = (
+                "Compositing stopped after repeated server restarts (likely out of memory). "
+                "Try HEYGEN_RESOLUTION=720p or fewer steps."
+            )
+            _write_job(settings.output_dir, latest)
+            return _failed_payload(job_id, latest)
+
+        latest["composite_attempts"] = attempts + 1
+        _write_job(settings.output_dir, latest)
+        job_details[job_id] = "Starting background composite..."
+        worker = threading.Thread(
+            target=_run_composite,
+            args=(settings, client, latest, plates, assembler),
+            kwargs={
+                "jobs_lock": jobs_lock,
+                "active_jobs": active_jobs,
+                "job_details": job_details,
+            },
+            daemon=True,
+        )
+        active_jobs[job_id] = worker
+        worker.start()
+
+    # Let fast local/mocked composites finish in the same request while returning promptly for
+    # multi-step ffmpeg renders so proxy timeouts cannot pile up duplicate requests.
+    worker.join(timeout=0.5)
+    latest = _read_job(settings.output_dir, job_id) or latest
+    if latest.get("status") == "completed" and destination.is_file():
+        return _completed_payload(job_id, latest)
+    if latest.get("status") == "failed":
+        return _failed_payload(job_id, latest)
+    with jobs_lock:
+        detail = job_details.get(job_id, "Compositing lesson onto the chalkboard...")
+    return {"id": job_id, "status": "processing", "detail": detail}
 
 
 def _lesson_meta(job: dict) -> dict:
@@ -357,7 +485,9 @@ def _job_path(output_dir: Path, job_id: str) -> Path:
 def _write_job(output_dir: Path, job: dict) -> None:
     path = _job_path(output_dir, job["id"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(job, indent=2) + "\n")
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    tmp.write_text(json.dumps(job, indent=2) + "\n")
+    os.replace(tmp, path)
 
 
 def _read_job(output_dir: Path, job_id: str) -> dict | None:

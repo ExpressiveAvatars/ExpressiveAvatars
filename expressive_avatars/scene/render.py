@@ -16,7 +16,9 @@ Frames move between ffmpeg and numpy as raw RGB bytes, so no frame is ever saved
 
 from __future__ import annotations
 
+import gc
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -44,6 +46,7 @@ from expressive_avatars.scene.props import prop_size, render_prop
 _SAMPLE_WIDTH = 480  # frames used to find the avatar are shrunk to this width
 _SAMPLE_FPS = 3
 _MAX_SAMPLES = 24
+_FFMPEG_THREADS = str(max(1, min(4, int(os.getenv("FFMPEG_THREADS", "2") or "2"))))
 
 # When each prop appears, as a share of the clip. The first one arrives while the title is
 # being written. The second follows later so the two do not compete for attention.
@@ -85,7 +88,7 @@ def read_frames(path: Path, width: int, height: int, fps: int) -> Iterator[np.nd
     """Decoded RGB frames of `path`, scaled to width x height, at `fps`."""
     process = subprocess.Popen(
         [
-            "ffmpeg", "-v", "error", "-i", str(path),
+            "ffmpeg", "-v", "error", "-threads", _FFMPEG_THREADS, "-i", str(path),
             "-vf", f"fps={fps},scale={width}:{height}",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
         ],
@@ -160,8 +163,8 @@ class StepScene:
         self.connector = self.layout.connector
 
         # Lighting shared by the avatar and the board.
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        radial = ((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2
+        yy, xx = np.ogrid[0:H, 0:W]
+        radial = ((xx.astype(np.float32) - W / 2) / (W / 2)) ** 2 + ((yy.astype(np.float32) - H / 2) / (H / 2)) ** 2
         self.vignette = (1.0 - 0.20 * np.clip(radial, 0, 1.4))[..., None].astype(np.float32)
         rng = np.random.default_rng(5)
         self.grain = [rng.normal(0, 1.6, (H, W, 1)).astype(np.float32) for _ in range(4)]
@@ -202,13 +205,15 @@ class StepScene:
         soft = blurred_alpha(keyed.alpha, 5.0)
         avatar = light_wrap(keyed.rgb, keyed.alpha, soft, self.board_blur, 0.30)
         alpha = keyed.alpha[..., None]
-        out = out * (1.0 - alpha) + avatar * alpha
+        out *= 1.0 - alpha
+        out += avatar * alpha
 
         for prop in self.props:
             if prop.layer == "front":
                 self._draw_prop(out, prop, t, frac, duration)
 
-        out = out * self.vignette + self.grain[index % len(self.grain)]
+        out *= self.vignette
+        out += self.grain[index % len(self.grain)]
         self.quality["spill_samples"].append(keyed.spill)
         return np.clip(out, 0, 255).astype(np.uint8)
 
@@ -259,36 +264,42 @@ def integrate_lesson(
     clips: list[Path] = []
     placed: list[dict] = []
     reports: list[dict] = []
-    for position, (plate, step) in enumerate(zip(plates, steps)):
-        started = time.monotonic()
-        info = probe(plate)
-        fingertip = fingertip_at(plate, folder)
-        footprint, green = _find_avatar(plate, info)
-        quality = {"spill_samples": []}
-        index = step.get("index", position + 1)
-        scene_step = StepScene(info, step, step_scene(scene, index), footprint, fingertip, quality)
-        clip = folder / f"scene-{position}.mp4"
-        _write_clip(plate, clip, scene_step, info)
-        clips.append(clip)
-        placed.append({"index": index, "fingertip": fingertip})
+    try:
+        for position, (plate, step) in enumerate(zip(plates, steps)):
+            started = time.monotonic()
+            info = probe(plate)
+            fingertip = fingertip_at(plate, folder)
+            footprint, green = _find_avatar(plate, info)
+            gc.collect()
+            quality = {"spill_samples": []}
+            index = step.get("index", position + 1)
+            scene_step = StepScene(info, step, step_scene(scene, index), footprint, fingertip, quality)
+            clip = folder / f"scene-{position}.mp4"
+            _write_clip(plate, clip, scene_step, info)
+            clips.append(clip)
+            placed.append({"index": index, "fingertip": fingertip})
 
-        warnings = list(scene_step.layout.warnings)
-        if not green:
-            warnings.append("The plate background is not green, so the avatar may not be cut out cleanly.")
-        spill = quality.pop("spill_samples")
-        reports.append(
-            {
-                "index": index,
-                "side": scene_step.layout.side,
-                "fingertip_found": fingertip is not None,
-                "avatar_found": footprint is not None,
-                "overlap": scene_step.layout.overlap,
-                "edge_spill": round(float(np.mean(spill)) if spill else 0.0, 4),
-                "warnings": warnings,
-                "flagged": bool(warnings) and (not green or footprint is None or scene_step.layout.overlap > 0.02),
-                "render_seconds": round(time.monotonic() - started, 1),
-            }
-        )
+            warnings = list(scene_step.layout.warnings)
+            if not green:
+                warnings.append("The plate background is not green, so the avatar may not be cut out cleanly.")
+            spill = quality.pop("spill_samples")
+            reports.append(
+                {
+                    "index": index,
+                    "side": scene_step.layout.side,
+                    "fingertip_found": fingertip is not None,
+                    "avatar_found": footprint is not None,
+                    "overlap": scene_step.layout.overlap,
+                    "edge_spill": round(float(np.mean(spill)) if spill else 0.0, 4),
+                    "warnings": warnings,
+                    "flagged": bool(warnings) and (not green or footprint is None or scene_step.layout.overlap > 0.02),
+                    "render_seconds": round(time.monotonic() - started, 1),
+                }
+            )
+            del scene_step
+            gc.collect()
+    finally:
+        boardmod.grain_field.cache_clear()
     _join(clips, dest)
     return {"placed": placed, "quality": reports}
 
@@ -300,9 +311,9 @@ def _write_clip(plate: Path, dest: Path, scene_step: StepScene, info: VideoInfo)
             [
                 "ffmpeg", "-y", "-v", "error",
                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{info.width}x{info.height}", "-r", str(info.fps), "-i", "-",
-                "-i", str(plate),
+                "-threads", _FFMPEG_THREADS, "-i", str(plate),
                 "-map", "0:v", "-map", "1:a?",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
+                "-threads", _FFMPEG_THREADS, "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-shortest", str(dest),
             ],
             stdin=subprocess.PIPE, stderr=errors,
