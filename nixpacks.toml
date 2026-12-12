@@ -1,8 +1,13 @@
+# Nix's python311 package has no `pip` on PATH. Use a venv like Nixpacks' Python provider.
 [phases.setup]
 nixPkgs = ["python311"]
 
 [phases.install]
-cmds = ["pip install -r requirements-demo.txt"]
+cmds = [
+  "python -m venv --copies /opt/venv",
+  "/opt/venv/bin/pip install --upgrade pip",
+  "/opt/venv/bin/pip install -r requirements-demo.txt",
+]
 
 [start]
-cmd = "gunicorn \"expressive_avatars.demo:create_demo_app()\" --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 60"
+cmd = "/opt/venv/bin/gunicorn \"expressive_avatars.demo:create_demo_app()\" --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 60"

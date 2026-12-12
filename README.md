@@ -20,7 +20,7 @@ pip install -r requirements-demo.txt
 python scripts/serve_demo.py
 ```
 
-On Railway: connect the repo. Nixpacks installs `requirements-demo.txt` and starts gunicorn via `Procfile` / `railway.toml`. Health check: `/health`.
+On Railway: connect the repo. Nixpacks creates a venv, installs `requirements-demo.txt`, and starts gunicorn via `Procfile` / `railway.toml`. Health check: `/health`.
 
 ## Run locally
 
