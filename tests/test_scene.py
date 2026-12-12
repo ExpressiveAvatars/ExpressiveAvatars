@@ -1,4 +1,4 @@
-"""Tests for the scene integration prototype: plan, director, keying, layout, props, render."""
+"""Tests for the scene integration: plan, director, keying, layout, props, render."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 import numpy as np
 
 from expressive_avatars.config import SAMPLE_AVATAR_ID, SAMPLE_VOICE_ID, Settings
+from expressive_avatars.frontier_prompt import FrontierPrompter
 from expressive_avatars.scene.board import measure_text_block
 from expressive_avatars.scene.director import PLACEHOLDER_KEY, SceneDirector, parse_json_object
 from expressive_avatars.scene.keying import background_is_green, key_green
@@ -159,6 +160,30 @@ class LayoutTests(unittest.TestCase):
         box = avatar_footprint([steady] * 9 + [blip], self.W, self.H)
         self.assertLess(box.x1, 1200)
 
+    def _reaching_avatar(self, arm_rows: slice) -> Footprint:
+        """A centered body with one arm held out to the left across `arm_rows` (sample rows of 54)."""
+        mask = np.zeros((54, 96), np.float32)
+        mask[14:54, 38:58] = 1.0  # body
+        mask[6:14, 44:52] = 1.0  # head
+        mask[arm_rows, 18:38] = 1.0  # arm extended toward the board
+        return avatar_footprint([mask] * 6, self.W, self.H)
+
+    def test_outstretched_arm_does_not_push_text_under_the_arm(self) -> None:
+        footprint = self._reaching_avatar(slice(16, 19))
+        tip = (18 / 96, 17.5 / 54)
+        self.assertLess(footprint.x0, 400)  # the bounding box now reaches out to the fingertip
+        layout = self._layout(tip, props=(), footprint=footprint)
+        self.assertEqual(layout.side, "left")
+        self.assertEqual(layout.overlap, 0.0)
+        self.assertFalse(any("narrow" in w for w in layout.warnings))
+        self.assertFalse(any("behind the avatar" in w for w in layout.warnings))
+
+    def test_bounding_box_alone_still_falls_back(self) -> None:
+        # Without a mask (older callers) the box edge is used, as before.
+        box = Footprint(700, 120, 1220, 1080)
+        self.assertEqual(box.edge("left", 0, 500), 700.0)
+        self.assertIsNone(box.covered((0, 0, 10, 10)))
+
 
 class PropTests(unittest.TestCase):
     def test_every_prop_draws(self) -> None:
@@ -217,18 +242,11 @@ class WebTests(unittest.TestCase):
         return Settings(
             api_key="", avatar_id=SAMPLE_AVATAR_ID, avatar_name="Dante", voice_id=SAMPLE_VOICE_ID,
             engine="avatar_iv", max_seconds=10, background="#f7f4ee", aspect_ratio="16:9",
-            resolution="1080p", poll_seconds=1, timeout_seconds=5, bert_model="fake",
-            action_threshold=0.35, object_threshold=0.35, bert_device="cpu", port=5000,
+            resolution="1080p", poll_seconds=1, timeout_seconds=5, port=5001,
             output_dir=directory, **extra,
         )
 
-    def test_scene_travels_from_refine_to_the_assembler(self) -> None:
-        class Identifier:
-            def analyze(self, prompt):
-                steps, _ = lesson_steps(prompt, 10)
-                return {"original_prompt": prompt, "model": "fake", "tokens": [], "actions": [], "objects": [{"label": "wrench", "score": 1}],
-                        "steps": steps, "overlay_text": [], "script_text": "x", "direction_notes": [], "limitations": []}
-
+    def test_scene_travels_from_build_prompt_to_the_assembler(self) -> None:
         class Client:
             def create_plate(self, **kwargs):
                 return {"id": "plate", "status": "waiting"}
@@ -248,18 +266,28 @@ class WebTests(unittest.TestCase):
             return {"placed": [], "quality": [{"index": 1, "flagged": False, "warnings": []}]}
 
         with tempfile.TemporaryDirectory() as directory:
-            app = create_app(self._settings(Path(directory)), identifier=Identifier(), client=Client(), assembler=assembler)
+            app = create_app(
+                self._settings(Path(directory)),
+                prompter=FrontierPrompter(""),
+                client=Client(),
+                assembler=assembler,
+                scene_director=SceneDirector(""),
+            )
             http = app.test_client()
-            refined = http.post("/api/refine", json={"prompt": SAMPLE_PROMPT}).get_json()
-            self.assertEqual(refined["scene"]["source"], "offline")
-            tampered = refined["scene"]
+            actions = "Step 1: momentum is mass times velocity\nStep 2: use the wrench\nStep 3: the cradle keeps moving"
+            plan = http.post("/api/build-prompt", json={"description": "Momentum.", "actions_text": actions}).get_json()
+            self.assertEqual(plan["scene"]["source"], "offline")
+            tampered = plan["scene"]
             tampered["steps"][0]["props"].append({"kind": "rocket"})
-            job = http.post("/api/generate", json={"script_text": refined["script_text"], "original_prompt": SAMPLE_PROMPT, "scene": tampered}).get_json()
+            job = http.post(
+                "/api/generate", json={"description": "Momentum.", "steps": plan["steps"], "scene": tampered}
+            ).get_json()
             done = http.get(f"/api/videos/{job['id']}").get_json()
             self.assertEqual(done["status"], "completed")
             self.assertEqual(done["quality"][0]["index"], 1)
             kinds = [p["kind"] for s in seen["scene"]["steps"] for p in s["props"]]
             self.assertNotIn("rocket", kinds)  # client-supplied plan is re-validated
+            self.assertIn("wrench", kinds)
 
     def test_scene_can_be_switched_off(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Expressive Avatars — Chalkboard Lesson Studio</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1c1915;
+      --muted: #5c564e;
+      --line: #e4ddd2;
+      --paper: #f7f4ee;
+      --card: #fffdf9;
+      --soft-bg: #faf7f2;
+      --locked-bg: #f3efe7;
+      --accent: #8c3d2f;
+      --accent-hover: #753125;
+      --accent-soft: #f6e7e3;
+      --accent-ink: #fff;
+      --ok: #1f6b45;
+      --ok-soft: #e3f1e9;
+      --warn: #8a5a12;
+      --warn-bg: #f8f1e4;
+      --slate: #18342d;
+      --slate-deep: #112620;
+      --wood: #6e482b;
+      --wood-edge: #4e311c;
+      --chalk: #f3f3ec;
+      --chalk-yellow: #f7dd7a;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font: 16px/1.55 "Iowan Old Style", Palatino, Georgia, serif;
+      color: var(--ink);
+      background: var(--paper);
+    }
+    a { color: var(--accent); }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.88em;
+      background: var(--locked-bg);
+      padding: 1px 5px;
+      border-radius: 5px;
+    }
+
+    .wrap {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 20px 20px 72px;
+    }
+
+    /* Top navigation */
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding: 12px 18px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+      font-weight: 700;
+      font-size: 1.05rem;
+    }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: var(--slate);
+      border: 2px solid var(--wood);
+      display: grid;
+      place-items: center;
+      color: var(--chalk-yellow);
+      font-size: 0.85rem;
+      font-weight: 700;
+      line-height: 1;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    .nav-links a.nav-item {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+    .nav-links a.nav-item:hover { color: var(--ink); }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font: 15px/1.2 inherit;
+      font-weight: 600;
+      text-decoration: none;
+      background: var(--accent);
+      color: var(--accent-ink);
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      padding: 10px 16px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    .btn.secondary {
+      background: transparent;
+      color: var(--accent);
+    }
+    .btn.secondary:hover {
+      background: var(--accent-soft);
+    }
+    .btn.small {
+      padding: 7px 13px;
+      font-size: 0.9rem;
+    }
+
+    /* Hero */
+    .hero {
+      margin-top: 22px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+      gap: 24px;
+      align-items: stretch;
+    }
+    .hero-copy {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .eyebrow {
+      display: inline-block;
+      align-self: flex-start;
+      font-size: 0.78rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid #dfb8af;
+      color: var(--accent);
+      margin-bottom: 14px;
+    }
+    h1 {
+      font-size: clamp(1.9rem, 3.2vw, 2.55rem);
+      line-height: 1.12;
+      margin: 0 0 14px;
+      letter-spacing: -0.01em;
+    }
+    .lede {
+      color: var(--muted);
+      font-size: 1.04rem;
+      margin: 0 0 20px;
+      max-width: 56ch;
+    }
+    .hero-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .hero-meta {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    /* Chalkboard preview card */
+    .board-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .board-frame {
+      background: linear-gradient(135deg, #21463c 0%, var(--slate) 55%, var(--slate-deep) 100%);
+      border: 9px solid var(--wood);
+      box-shadow: inset 0 0 0 2px var(--wood-edge), 0 6px 14px rgba(28, 25, 21, 0.12);
+      border-radius: 8px;
+      padding: 18px 18px 22px;
+      color: var(--chalk);
+      position: relative;
+      min-height: 270px;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 12px;
+      align-items: center;
+    }
+    .board-frame::after {
+      content: "";
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: -9px;
+      height: 8px;
+      background: #875b39;
+      border-radius: 2px;
+    }
+    .chalk-title {
+      color: var(--chalk-yellow);
+      font-size: 1.05rem;
+      font-weight: 700;
+      margin: 0 0 8px;
+      letter-spacing: 0.01em;
+    }
+    .chalk-steps {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 0.9rem;
+    }
+    .chalk-step {
+      padding: 6px 9px;
+      border-radius: 6px;
+      border: 1px dashed rgba(243, 243, 236, 0.25);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .chalk-step strong {
+      color: var(--chalk-yellow);
+      font-weight: 600;
+    }
+    .chalk-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      text-align: center;
+    }
+    .scene-diagram {
+      width: 100%;
+      max-width: 185px;
+      height: auto;
+      display: block;
+    }
+    .chalk-caption {
+      font-size: 0.78rem;
+      color: rgba(243, 243, 236, 0.78);
+      margin: 0;
+    }
+    .board-footnote {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    .pill {
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      background: #fff;
+    }
+    .pill.ok {
+      background: var(--ok-soft);
+      border-color: #b7dec7;
+      color: var(--ok);
+    }
+
+    /* Sections */
+    .section {
+      margin-top: 28px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 24px;
+    }
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    h2 {
+      font-size: 1.35rem;
+      line-height: 1.2;
+      margin: 0;
+    }
+    h3 {
+      font-size: 1.04rem;
+      line-height: 1.25;
+      margin: 0 0 6px;
+    }
+    p { margin: 0 0 12px; }
+    p:last-child { margin-bottom: 0; }
+    .sub-lede {
+      color: var(--muted);
+      max-width: 68ch;
+      margin-bottom: 18px;
+    }
+
+    /* Overview 3-column grid */
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .info-card {
+      background: var(--soft-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .info-card p {
+      font-size: 0.94rem;
+      color: var(--muted);
+    }
+
+    /* 4-step workflow grid */
+    .workflow-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .step-box {
+      background: var(--soft-bg);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .step-badge {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 0.85rem;
+      font-weight: 700;
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+    .step-box p {
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+
+    /* Scene & props */
+    .split {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 18px;
+    }
+    .feature-list {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--muted);
+    }
+    .feature-list li {
+      margin-bottom: 8px;
+    }
+    .feature-list li strong {
+      color: var(--ink);
+    }
+    .props-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .prop-chip {
+      font-size: 0.85rem;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--soft-bg);
+      border: 1px solid var(--line);
+      color: var(--ink);
+    }
+    .note {
+      background: var(--warn-bg);
+      border: 1px solid #ead8b8;
+      border-radius: 8px;
+      padding: 12px 14px;
+      color: var(--warn);
+      font-size: 0.94rem;
+    }
+
+    /* Bottom CTA */
+    .cta-banner {
+      margin-top: 28px;
+      background: var(--card);
+      border: 1px solid #d6a99f;
+      border-radius: 12px;
+      padding: 24px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+      box-shadow: 0 1px 0 rgba(140, 61, 47, 0.08);
+    }
+    .cta-banner p {
+      color: var(--muted);
+      max-width: 58ch;
+      margin-top: 4px;
+    }
+
+    footer {
+      margin-top: 24px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    @media (max-width: 920px) {
+      .hero { grid-template-columns: 1fr; }
+      .workflow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-3 { grid-template-columns: 1fr; }
+      .split { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 580px) {
+      .workflow-grid { grid-template-columns: 1fr; }
+      .board-frame { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">EA</span>
+        <span>Expressive Avatars</span>
+      </a>
+      <nav class="nav-links" aria-label="Homepage sections">
+        <a class="nav-item" href="#overview">Overview</a>
+        <a class="nav-item" href="#workflow">How it works</a>
+        <a class="nav-item" href="#scene">Scene &amp; props</a>
+        <a class="nav-item" href="#limits">Scope &amp; limits</a>
+        <a class="btn small" href="/studio">Open Lesson Studio &rarr;</a>
+      </nav>
+    </header>
+
+    <section class="hero" aria-label="Product overview">
+      <div class="hero-copy">
+        <span class="eyebrow">Educator Video Studio</span>
+        <h1>Turn a lesson idea into a chalkboard avatar video.</h1>
+        <p class="lede">
+          Standard AI avatars stay seated with small chest-level gestures. Expressive Avatars plans a
+          three-step lesson, directs your presenter to reach toward the board as it explains each point,
+          and composites the avatar, self-writing chalk text, and animated props into one classroom scene.
+        </p>
+        <div class="hero-actions">
+          <a class="btn" href="/studio">Launch Lesson Studio &rarr;</a>
+          <a class="btn secondary" href="#workflow">See the 4-step workflow</a>
+        </div>
+        <div class="hero-meta">
+          <span>Prompt planning: <strong id="home-model">Claude</strong> (or offline rules)</span>
+          <span>Avatar: <strong id="home-avatar">Dante</strong> (<span id="home-engine">avatar_iv</span>)</span>
+          <span>Output: <strong>1080p MP4</strong> + quality check</span>
+        </div>
+      </div>
+
+      <aside class="board-card" aria-label="Chalkboard scene preview">
+        <div class="board-frame">
+          <div>
+            <p class="chalk-title">Momentum in Physics</p>
+            <ul class="chalk-steps">
+              <li class="chalk-step"><strong>1.</strong> <span>p = m &times; v</span> &mdash; upper left point</li>
+              <li class="chalk-step"><strong>2.</strong> <span>F = &Delta;p / &Delta;t</span> &mdash; middle left point</li>
+              <li class="chalk-step"><strong>3.</strong> <span>Newton's cradle</span> &mdash; lower left point</li>
+            </ul>
+          </div>
+          <div class="chalk-stage">
+            <svg class="scene-diagram" viewBox="0 0 180 155" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagram of avatar pointing at chalk text with a Newton's cradle prop">
+              <!-- Newton's cradle prop -->
+              <line x1="22" y1="22" x2="88" y2="22" stroke="#f7dd7a" stroke-width="2.5" stroke-linecap="round"/>
+              <line x1="26" y1="22" x2="26" y2="66" stroke="#f3f3ec" stroke-width="1.6" opacity="0.7"/>
+              <line x1="84" y1="22" x2="84" y2="66" stroke="#f3f3ec" stroke-width="1.6" opacity="0.7"/>
+              <line x1="40" y1="22" x2="32" y2="52" stroke="#f3f3ec" stroke-width="1.3"/>
+              <circle cx="31" cy="56" r="5.5" fill="#f7dd7a"/>
+              <line x1="51" y1="22" x2="51" y2="52" stroke="#f3f3ec" stroke-width="1.3"/>
+              <circle cx="51" cy="57" r="5.5" fill="#f3f3ec"/>
+              <line x1="62" y1="22" x2="62" y2="52" stroke="#f3f3ec" stroke-width="1.3"/>
+              <circle cx="62" cy="57" r="5.5" fill="#f3f3ec"/>
+              <line x1="73" y1="22" x2="73" y2="52" stroke="#f3f3ec" stroke-width="1.3"/>
+              <circle cx="73" cy="57" r="5.5" fill="#f3f3ec"/>
+
+              <!-- Avatar silhouette extending arm toward upper-left -->
+              <circle cx="132" cy="46" r="14" fill="#f3f3ec" opacity="0.9"/>
+              <path d="M112 72 C112 64, 152 64, 152 72 L156 142 L108 142 Z" fill="#f3f3ec" opacity="0.88"/>
+              <path d="M114 78 L68 58" stroke="#f7dd7a" stroke-width="7" stroke-linecap="round"/>
+              <circle cx="66" cy="57" r="5" fill="#8c3d2f" stroke="#f7dd7a" stroke-width="2"/>
+            </svg>
+            <p class="chalk-caption">Fingertip tracked &rarr; text placed beside the reach</p>
+          </div>
+        </div>
+        <div class="board-footnote">
+          <span class="pill ok">Green-screen keyed + shadow</span>
+          <span>Local compositor joins all steps into one lesson video.</span>
+        </div>
+      </aside>
+    </section>
+
+    <section id="overview" class="section">
+      <div class="section-head">
+        <h2>What Expressive Avatars does</h2>
+        <span class="pill">Built for short, visual lessons</span>
+      </div>
+      <p class="sub-lede">
+        Expressive Avatars combines structured lesson prompting, directional green-screen avatar rendering,
+        and a local scene compositor so every line of chalk text and every prop lands cleanly around the presenter.
+      </p>
+      <div class="grid-3">
+        <article class="info-card">
+          <h3>Expressive board pointing</h3>
+          <p>
+            Instead of small chest-level gestures, each lesson step uses a dedicated directional motion prompt
+            that sweeps the avatar's right arm from the upper board to the middle and lower board at HeyGen's
+            <code>high</code> expressiveness setting.
+          </p>
+        </article>
+        <article class="info-card">
+          <h3>Review before spending credits</h3>
+          <p>
+            You inspect and edit the full prompt, per-step board lines, spoken narration (capped at ~2 words
+            per second), and the Scene Director's board and prop plan before a single HeyGen plate is submitted.
+          </p>
+        </article>
+        <article class="info-card">
+          <h3>Silhouette-aware compositing</h3>
+          <p>
+            After HeyGen renders the green-screen plates, a local hand tracker locates the fingertip, reads
+            the avatar's silhouette row by row, keys out the green with shadow and edge light, and places text
+            and props in free space.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section id="workflow" class="section">
+      <div class="section-head">
+        <h2>Four steps from idea to finished lesson</h2>
+        <a class="btn secondary small" href="/studio">Try it in the Studio &rarr;</a>
+      </div>
+      <p class="sub-lede">
+        The <a href="/studio">Lesson Studio</a> guides you through four sequential stages and archives a
+        timestamped copy of every review and finished video in <code>outputs/history/</code>.
+      </p>
+      <div class="workflow-grid">
+        <div class="step-box">
+          <span class="step-badge">1</span>
+          <h3>Video description</h3>
+          <p>
+            Enter a full lesson description yourself, load the sample physics topic, or type a short phrase
+            and let Claude expand it.
+          </p>
+        </div>
+        <div class="step-box">
+          <span class="step-badge">2</span>
+          <h3>Blackboard actions</h3>
+          <p>
+            Define up to three pointing steps (board formula plus what to point at), or ask Claude to
+            propose the sequence for your lesson.
+          </p>
+        </div>
+        <div class="step-box">
+          <span class="step-badge">3</span>
+          <h3>Review &amp; edit prompt</h3>
+          <p>
+            Adjust the speech duration cap, edit board text, narration, or motion prompts, and preview the
+            Scene Director's board titles and props.
+          </p>
+        </div>
+        <div class="step-box">
+          <span class="step-badge">4</span>
+          <h3>Generate final video</h3>
+          <p>
+            HeyGen renders each step as a green-screen plate. The local compositor keys the avatar onto the
+            slate board, joins the steps, and reports per-step placement quality.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="scene" class="section">
+      <div class="section-head">
+        <h2>Chalkboard scene &amp; code-drawn props</h2>
+        <span class="pill" id="scene-pill">Scene integration enabled</span>
+      </div>
+      <div class="split">
+        <div>
+          <h3>How the scene is assembled</h3>
+          <ul class="feature-list">
+            <li><strong>Classroom slate board:</strong> Worn dark-green slate with a wooden frame, chalk tray, and chalk-grain handwriting that writes itself onto the board in step with speech.</li>
+            <li><strong>Green-screen keying:</strong> Removes the studio green background, unmixes edge spill, and adds a subtle drop shadow and rim light so the avatar sits naturally in front of the board.</li>
+            <li><strong>Fingertip &amp; footprint layout:</strong> Places each step's chalk block just beyond the outstretched finger (or above/below the arm when reach is tight) and avoids overlapping the avatar.</li>
+            <li><strong>Works with or without Claude:</strong> When <code>ANTHROPIC_API_KEY</code> is absent, offline rules plan the board titles, lines, and props automatically.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Validated visual props</h3>
+          <p style="color: var(--muted); font-size: 0.94rem;">
+            The Scene Director (or offline rules) selects from five animated, code-drawn props that sit in
+            open board space beside the avatar and animate over time:
+          </p>
+          <div class="props-list" aria-label="Supported chalkboard props">
+            <span class="prop-chip">Newton's cradle</span>
+            <span class="prop-chip">Wrench</span>
+            <span class="prop-chip">Bouncing ball</span>
+            <span class="prop-chip">Textbook</span>
+            <span class="prop-chip">Vector arrow</span>
+          </div>
+          <p style="color: var(--muted); font-size: 0.9rem; margin-top: 14px;">
+            You can also switch off scene integration in Step 3 to composite onto the simpler single-board
+            layout, or test compositing locally with no HeyGen credits via <code>scripts/scene_demo.py</code>.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="limits" class="section">
+      <div class="section-head">
+        <h2>Current scope &amp; known limits</h2>
+        <span class="pill">Transparent by design</span>
+      </div>
+      <div class="split">
+        <div class="note">
+          <strong>What the avatar does and does not do:</strong> Each plate renders the avatar standing and
+          extending its right arm toward the upper, middle, or lower left of the board. The avatar does not
+          walk across the frame, write chalk by hand, pick up props, or read equations symbol by symbol.
+          Props sit beside the avatar rather than attaching to its hand.
+        </div>
+        <div class="info-card">
+          <h3>Billing &amp; rendering notes</h3>
+          <p>
+            HeyGen bills API renders by the second using pay-as-you-go credits (there is no watermarked
+            test mode). Three step plates cost roughly the same as one video of equal total length, and
+            avoiding a green shirt prevents accidental keying.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="cta-banner" aria-label="Start creating">
+      <div>
+        <h2>Ready to build your lesson?</h2>
+        <p>
+          Open the four-stage studio to draft a topic, arrange up to three blackboard steps, review the scene
+          plan, and generate your video.
+        </p>
+      </div>
+      <a class="btn" href="/studio">Go to Lesson Studio &rarr;</a>
+    </section>
+
+    <footer>
+      <span>Expressive Avatars &mdash; Local Lesson Studio</span>
+      <span><a href="/studio">Open /studio</a></span>
+    </footer>
+  </div>
+
+  <script>
+    fetch("/api/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((config) => {
+        if (!config) return;
+        const avatarEl = document.querySelector("#home-avatar");
+        const engineEl = document.querySelector("#home-engine");
+        const modelEl = document.querySelector("#home-model");
+        const scenePillEl = document.querySelector("#scene-pill");
+        if (avatarEl && config.avatar_name) avatarEl.textContent = config.avatar_name;
+        if (engineEl && config.engine) engineEl.textContent = config.engine;
+        if (modelEl && config.model) {
+          modelEl.textContent = config.claude_enabled ? config.model : "Offline rules";
+        }
+        if (scenePillEl) {
+          scenePillEl.textContent = config.scene_integration
+            ? "Scene integration enabled"
+            : "Scene integration off";
+        }
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>

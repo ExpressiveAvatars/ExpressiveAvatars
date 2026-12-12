@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Submit a reviewed script to the HeyGen sample avatar and download the mp4."""
+"""Submit a reviewed lesson plan to HeyGen and composite the plates onto the chalk-board scene."""
 
 from __future__ import annotations
 
@@ -13,10 +13,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from expressive_avatars.composite import CompositeError, assemble_lesson
 from expressive_avatars.config import Settings
 from expressive_avatars.heygen_client import HeyGenClient, HeyGenError
+from expressive_avatars.archive import archive_lesson
 from expressive_avatars.scene.director import SceneDirector
 from expressive_avatars.scene.plan import validate_plan
 from expressive_avatars.scene.render import integrate_lesson
-from expressive_avatars.scripting import PromptRejected, ensure_allowed, lesson_steps, video_title
+from expressive_avatars.scripting import (
+    PromptRejected,
+    ensure_allowed,
+    lesson_steps,
+    normalize_steps,
+    video_title,
+)
 
 
 def main() -> int:
@@ -38,27 +45,39 @@ def main() -> int:
         print(f"No review file at {review_path}. Run scripts/refine_prompt.py first.", file=sys.stderr)
         return 1
     review = json.loads(review_path.read_text())
-    script = (args.script or review.get("script_text") or "").strip()
-    if not script:
-        print("The review has an empty script.", file=sys.stderr)
-        return 1
+    max_seconds = review.get("max_seconds") or settings.max_seconds
+
     try:
-        ensure_allowed(script)
+        if args.script:
+            script_override = args.script.strip()
+            ensure_allowed(script_override)
+            steps, clipped = lesson_steps(script_override, max_seconds)
+        elif isinstance(review.get("steps"), list) and review["steps"]:
+            for item in review["steps"]:
+                if isinstance(item, dict):
+                    for key in ("board", "text", "speech", "motion"):
+                        if isinstance(item.get(key), str) and item[key]:
+                            ensure_allowed(item[key])
+            steps, clipped = normalize_steps(review["steps"], max_seconds)
+        else:
+            script_text = (review.get("script_text") or "").strip()
+            ensure_allowed(script_text)
+            steps, clipped = lesson_steps(script_text, max_seconds)
     except PromptRejected as exc:
         print(str(exc), file=sys.stderr)
         return 2
 
-    steps, clipped = lesson_steps(script, settings.max_seconds)
     if not steps:
-        print("The script has no text to put on the blackboard.", file=sys.stderr)
+        print("The review has no blackboard steps or spoken script.", file=sys.stderr)
         return 1
+
     script = " ".join(step["speech"] for step in steps)
-    original = review.get("original_prompt") or script
+    original = review.get("title") or review.get("original_prompt") or script
     print(f"Avatar: {settings.avatar_name} ({settings.avatar_id})")
     print(f"Engine: {settings.engine}")
     print(f"Voice: {settings.voice_id}")
-    print(f"Plates: {len(steps)} green-screen render(s). The line is drawn beside the fingertip afterward.")
-    print(f"Length: about {settings.max_seconds} seconds of speech.")
+    print(f"Plates: {len(steps)} green-screen render(s), arm extended toward the board. The scene is composited afterward.")
+    print(f"Length: up to {max_seconds} seconds of speech.")
     if clipped:
         print("The script was shortened to stay inside that limit.")
     print("Billing: HeyGen charges this render by the second. There is no free test video.")
@@ -112,6 +131,7 @@ def main() -> int:
             client.download(finished["video_url"], path)
             paths.append(path)
         destination = settings.output_dir / "lesson.mp4"
+        meta = {"title": original, "script_text": script, "steps": steps}
         if args.no_scene or not settings.scene_integration:
             assemble_lesson(paths, steps, destination)
         else:
@@ -119,12 +139,15 @@ def main() -> int:
             try:
                 plan = validate_plan(plan, steps, source=(plan or {}).get("source", "offline"))
             except (ValueError, AttributeError):
-                labels = [o.get("label", "") for o in review.get("objects") or [] if isinstance(o, dict)]
-                plan = SceneDirector(settings.anthropic_api_key, settings.anthropic_model).plan(steps, labels, original)
+                description = review.get("description") or review.get("original_prompt") or script
+                plan = SceneDirector(settings.anthropic_api_key, settings.anthropic_model).plan(steps, [], description)
             report = integrate_lesson(paths, steps, destination, scene=plan)
+            meta.update(scene=plan, quality=report["quality"])
             for item in report["quality"]:
                 for warning in item["warnings"]:
                     print(f"  step {item['index']}: {warning}")
+        archived = archive_lesson(settings.output_dir, destination, meta)
+        print(f"History copy: {archived}")
     except (HeyGenError, CompositeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

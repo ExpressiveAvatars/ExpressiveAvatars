@@ -33,7 +33,7 @@ MAX_LABEL_CHARS = 8
 # The chalk font has no glyph for these, so they are swapped for plain text.
 _GLYPH_FALLBACK = {"→": "->", "←": "<-", "Δ": "d", "Σ": "sum", "·": "*", " ": " "}
 
-# Catalog labels from the BERT stage (catalog.OBJECTS) and the prop each one maps to.
+# Object labels a caller may pass in, and the prop each one maps to.
 OBJECT_TO_PROP = {
     "newton's cradle": "newtons_cradle",
     "wrench": "wrench",
@@ -41,7 +41,7 @@ OBJECT_TO_PROP = {
     "book": "book",
 }
 
-# Words in a step that suggest a prop when no BERT object label covers it.
+# Words in a step that suggest a prop when no object label covers it.
 _KEYWORD_TO_PROP = (
     (re.compile(r"\b(?:newton'?s?\s+cradle|cradle|pendulum)\b", re.I), "newtons_cradle"),
     (re.compile(r"\b(?:wrench|spanner)\b", re.I), "wrench"),
@@ -166,7 +166,7 @@ def default_lines(text: str) -> list[str]:
 
 
 def props_for_step(step_text: str, object_labels: list[str]) -> list[dict]:
-    """Offline prop choice: BERT object labels first, then keywords in the step text."""
+    """Offline prop choice: object labels first, then keywords in the step text."""
     kinds: list[str] = []
     for label in object_labels:
         kind = OBJECT_TO_PROP.get(label)

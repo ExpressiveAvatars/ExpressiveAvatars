@@ -8,6 +8,9 @@ the props, and the keying before paying for a real render.
 
     python scripts/scene_demo.py
     python scripts/scene_demo.py --prompt "Step 1: ... Step 2: ..." --side right --width 1280
+
+By default the stand-in reaches toward the upper, middle, then lower board, like the expressive
+motion prompts sent to HeyGen. Pass --pose raised for the arm raised beside the head.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ def main() -> int:
     parser.add_argument("--seconds", type=float, default=4.0, help="Length of each stand-in plate")
     parser.add_argument("--width", type=int, default=1920, help="Frame width. 1280 renders faster")
     parser.add_argument("--side", choices=("left", "right"), default="left", help="Which arm points")
+    parser.add_argument("--pose", choices=("reach", "raised"), default="reach", help="Stand-in arm pose")
     parser.add_argument("--out", type=Path, help="Output folder. Defaults to OUTPUT_DIR/scene_demo")
     parser.add_argument("--plate", type=Path, nargs="+", help="Real green-screen plates from HeyGen, one per step. Skips the stand-in avatar")
     parser.add_argument("--offline", action="store_true", help="Skip the Claude call even if a key is set")
@@ -66,9 +70,11 @@ def main() -> int:
             print(f"Pass {len(steps)} plates, one per step.", file=sys.stderr)
             return 1
         plates = list(args.plate[: len(steps)])
-    for step in ([] if args.plate else steps):
+    aims = ["upper", "middle", "lower"] if len(steps) >= 3 else ["upper", "middle"][: len(steps)]
+    for position, step in enumerate([] if args.plate else steps):
         plate = out / f"plate-{step['index']}.mp4"
-        tips[plate] = make_plate(plate, seconds=args.seconds, width=args.width, height=height, side=args.side)
+        aim = aims[min(position, len(aims) - 1)] if args.pose == "reach" else None
+        tips[plate] = make_plate(plate, seconds=args.seconds, width=args.width, height=height, side=args.side, aim=aim)
         plates.append(plate)
 
     lesson = out / "lesson_scene.mp4"

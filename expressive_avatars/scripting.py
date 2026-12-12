@@ -1,11 +1,8 @@
-"""Turn extracted actions into a spoken script a HeyGen avatar can read."""
+"""Turn lesson plans and pointing steps into spoken scripts and HeyGen motion prompts."""
 
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass, field
-
-from expressive_avatars.catalog import PHYSICAL_ACTIONS
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 _EQUATION = re.compile(
@@ -17,14 +14,43 @@ _BLOCKED = re.compile(
     re.IGNORECASE,
 )
 
-_BOARD = {"blackboard", "whiteboard"}
-_NOT_A_PROP = _BOARD | {"equation", "chalk"}
+# Expressive pointing from the motions prototype. The gesture comes first and the aim line
+# follows so the two stay separate. Each step aims lower on the board than the one before, so
+# the right arm sweeps from the top line to the bottom across the lesson.
+POINT_MOTION = (
+    "Right index finger aimed at the upper left of the frame, arm extended to that spot. "
+    "IMPORTANT: Ensure the arm is aimed towards the upper left."
+)
+_MIDDLE_POINT = (
+    "Right index finger aimed at the middle left of the frame, arm extended to that spot. "
+    "IMPORTANT: Ensure the arm is aimed towards the middle left."
+)
+_LOWER_POINT = (
+    "Right index finger aimed at the lower left of the frame, arm extended to that spot. "
+    "IMPORTANT: Ensure the arm is aimed towards the lower left."
+)
+DEFAULT_POINT_MOTION = POINT_MOTION
 
 AVATAR_LIMIT = (
-    "Each step is a green-screen plate. The pointing hand stays close to his chest. "
-    "After the render, that step's line is drawn beside the fingertip. "
+    "Each step is a green-screen plate composited onto the chalk board. "
+    "The right arm extends toward the board, aiming at the upper left, then the middle left, then the lower left. "
     "The avatar does not walk, write, demonstrate, or read an equation."
 )
+
+
+def step_motions(count: int) -> list[str]:
+    """One frame height per step. Two steps stop at the middle. One step stays up high."""
+    if count <= 1:
+        return [POINT_MOTION]
+    if count == 2:
+        return [POINT_MOTION, _MIDDLE_POINT]
+    motions = [POINT_MOTION, _MIDDLE_POINT, _LOWER_POINT]
+    if count <= 3:
+        return motions[:count]
+    return motions + [_LOWER_POINT] * (count - 3)
+
+
+SAMPLE_TOPIC = "Explain the concept of momentum in physics using a Newton's cradle."
 
 SAMPLE_PROMPT = (
     "Point to step 1 on the blackboard: momentum is mass times velocity. "
@@ -33,6 +59,7 @@ SAMPLE_PROMPT = (
 )
 
 _STEP_MARK = re.compile(r"\bstep\s+(1|2|3|one|two|three)\b", re.IGNORECASE)
+_STEP_PREFIX = re.compile(r"^\s*step\s+\d+\s*[:.-]\s*", re.IGNORECASE)
 _STEP_INDEX = {"1": 1, "one": 1, "2": 2, "two": 2, "3": 3, "three": 3}
 
 # Slow narration, so a clipped script stays within the billed length.
@@ -41,26 +68,6 @@ _WORDS_PER_SECOND = 2.0
 
 class PromptRejected(ValueError):
     """The prompt filter refused the text before any API call."""
-
-
-@dataclass
-class Match:
-    label: str
-    score: float
-    sentence: str
-    lexical: bool = False
-
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-
-@dataclass
-class SentencePlan:
-    text: str
-    actions: list[Match] = field(default_factory=list)
-    objects: list[Match] = field(default_factory=list)
-    equations: list[str] = field(default_factory=list)
-    is_direction: bool = False
 
 
 def ensure_allowed(text: str) -> None:
@@ -98,90 +105,25 @@ def speak_equation(equation: str) -> str:
     return f"{speak_side(left)} equals {speak_side(right)}"
 
 
-def _with_spoken_equations(text: str, equations: list[str]) -> str:
-    rendered = text
-    for equation in equations:
-        rendered = rendered.replace(equation, speak_equation(equation), 1)
-    return rendered
+def word_budget(max_seconds: int) -> int:
+    """Maximum spoken words allowed for max_seconds of narration."""
+    return 10**6 if max_seconds <= 0 else max(1, int(max_seconds * _WORDS_PER_SECOND))
 
 
-def _first(labels: list[str], choices: set[str]) -> str | None:
-    for label in labels:
-        if label in choices:
-            return label
-    return None
+def _clip_word_lists(word_lists: list[list[str]], budget: int, overhead_per_item: int = 0) -> bool:
+    """Trim words from the longest segments until total spoken words fit within budget."""
 
+    def total_words() -> int:
+        return overhead_per_item * len(word_lists) + sum(len(words) for words in word_lists)
 
-def compose_cue(actions: list[Match], objects: list[Match], equations: list[str]) -> str:
-    action_labels = [match.label for match in actions]
-    object_labels = [match.label for match in objects]
-    board = _first(object_labels, _BOARD)
-    prop = _first(object_labels, set(object_labels) - _NOT_A_PROP)
-    target = board or prop
-    parts: list[str] = []
-
-    if "write" in action_labels and equations:
-        parts.append(f"I'll write {speak_equation(equations[0])}")
-    elif "write" in action_labels and board:
-        parts.append(f"I'll write this on the {board}")
-    elif "write" in action_labels:
-        parts.append("I'll write this down")
-    elif "draw" in action_labels:
-        parts.append("I'll sketch this")
-    elif "demonstrate" in action_labels and prop:
-        parts.append(f"Let me show you the {prop}")
-    elif "hold" in action_labels and prop:
-        parts.append(f"Here is the {prop}")
-    elif "walk" in action_labels and target:
-        parts.append(f"I'll step over to the {target}")
-    elif "walk" in action_labels:
-        parts.append("I'll step over here")
-    elif "point" in action_labels and target:
-        parts.append(f"Look at the {target}")
-    elif "lean" in action_labels:
-        parts.append("Let me lean in on this point")
-    elif "wave" in action_labels:
-        parts.append("Hello")
-    elif "turn" in action_labels and board:
-        parts.append(f"Turning to the {board}")
-    elif "turn" in action_labels:
-        parts.append("Turning to the next part")
-    elif "sit" in action_labels:
-        parts.append("I'll sit with this for a moment")
-    elif "stand" in action_labels:
-        parts.append("I'll stand for this part")
-    else:
-        parts.append("Here is the next step")
-
-    if (
-        "demonstrate" in action_labels
-        and prop
-        and all("show you" not in part for part in parts)
-    ):
-        parts.append(f"then show you the {prop}")
-
-    spoken = parts[0] if len(parts) == 1 else f"{parts[0]}, {parts[1]}"
-    if not spoken.endswith("."):
-        spoken += "."
-    return spoken
-
-
-def render_script(plans: list[SentencePlan]) -> tuple[str, list[str]]:
-    """Return the spoken script and the stage directions it replaced."""
-    spoken_parts: list[str] = []
-    notes: list[str] = []
-    for plan in plans:
-        physical = [match for match in plan.actions if match.label in PHYSICAL_ACTIONS]
-        if plan.is_direction:
-            spoken_parts.append(compose_cue(plan.actions, plan.objects, plan.equations))
-            notes.append(plan.text)
-            continue
-        spoken_parts.append(_with_spoken_equations(plan.text, plan.equations))
-        if physical:
-            notes.append(plan.text)
-    script = " ".join(part for part in spoken_parts if part).strip()
-    script = re.sub(r"\s+", " ", script)
-    return script, notes
+    clipped = False
+    while total_words() > budget and any(word_lists):
+        longest = max(range(len(word_lists)), key=lambda index: (len(word_lists[index]), -index))
+        if not word_lists[longest]:
+            break
+        word_lists[longest].pop()
+        clipped = True
+    return clipped
 
 
 def extract_steps(text: str) -> list[dict]:
@@ -216,27 +158,11 @@ def lesson_steps(text: str, max_seconds: int = 10) -> tuple[list[dict], bool]:
         parsed = [{"index": 1, "text": cleaned}]
     if not parsed:
         return [], False
-    budget = 10**6 if max_seconds <= 0 else max(1, int(max_seconds * _WORDS_PER_SECOND))
     bodies = [step["text"].split() for step in parsed]
-    overhead = 2 if labeled else 0
-
-    def spoken_words() -> int:
-        return overhead * len(bodies) + sum(len(words) for words in bodies)
-
-    clipped = False
-    while spoken_words() > budget and any(bodies):
-        longest = max(range(len(bodies)), key=lambda index: (len(bodies[index]), -index))
-        if not bodies[longest]:
-            break
-        bodies[longest].pop()
-        clipped = True
+    clipped = _clip_word_lists(bodies, word_budget(max_seconds), overhead_per_item=2 if labeled else 0)
     steps = []
     for step, words in zip(parsed, bodies):
         body = " ".join(words)
-        motion = (
-            "Point with a small gesture and keep that hand close to your chest, in front of your shirt. "
-            "Do not reach outward and do not move the other arm."
-        )
         if labeled:
             speech = f"Step {step['index']}. {body}".strip()
             if speech[-1] not in ".!?":
@@ -251,31 +177,60 @@ def lesson_steps(text: str, max_seconds: int = 10) -> tuple[list[dict], bool]:
                 "text": step["text"],
                 "board": board,
                 "speech": speech,
-                "motion": motion,
+                "motion": "",
             }
         )
+    for step, motion in zip(steps, step_motions(len(steps))):
+        step["motion"] = motion
     return steps, clipped
 
 
-def point_motion(actions, objects) -> str:
-    """Gesture prompt for Avatar IV. Empty when the lesson does not ask for a point."""
-    action_labels = [_label(item) for item in actions or []]
-    if "point" not in action_labels:
-        return ""
-    object_labels = [_label(item) for item in objects or []]
-    target = next((label for label in object_labels if label and label not in _NOT_A_PROP), None)
-    if target:
-        return f"Point with an open hand toward the {target} at the side of the frame."
-    return "Point with an open hand toward the side of the frame."
-
-
-def _label(item) -> str:
-    if isinstance(item, dict):
-        value = item.get("label") or ""
-        return value if isinstance(value, str) else ""
-    if isinstance(item, str):
-        return item
-    return ""
+def normalize_steps(raw_steps: list[dict], max_seconds: int = 10) -> tuple[list[dict], bool]:
+    """Validate and word-budget structured steps while preserving custom board and motion edits."""
+    cleaned_items: list[dict] = []
+    for position, raw in enumerate(raw_steps[:3], start=1):
+        if not isinstance(raw, dict):
+            continue
+        raw_index = raw.get("index", position)
+        index = raw_index if isinstance(raw_index, int) and 1 <= raw_index <= 3 else position
+        board_raw = " ".join(str(raw.get("board") or raw.get("text") or "").split())
+        speech_raw = " ".join(str(raw.get("speech") or "").split())
+        if not board_raw and not speech_raw:
+            continue
+        text = _STEP_PREFIX.sub("", board_raw or speech_raw).strip()
+        board = board_raw or f"Step {index}: {text}"
+        motion = " ".join(str(raw.get("motion") or "").split())
+        cleaned_items.append(
+            {
+                "index": index,
+                "text": text,
+                "board": board,
+                "speech": speech_raw or text,
+                "motion": motion,
+            }
+        )
+    if not cleaned_items:
+        return [], False
+    # A step with no motion of its own gets the expressive point for its place in the lesson.
+    for item, motion in zip(cleaned_items, step_motions(len(cleaned_items))):
+        item["motion"] = item["motion"] or motion
+    speech_words = [item["speech"].split() for item in cleaned_items]
+    clipped = _clip_word_lists(speech_words, word_budget(max_seconds))
+    steps: list[dict] = []
+    for item, words in zip(cleaned_items, speech_words):
+        speech = " ".join(words).rstrip(",;:")
+        if speech and speech[-1] not in ".!?":
+            speech += "."
+        steps.append(
+            {
+                "index": item["index"],
+                "text": item["text"],
+                "board": item["board"],
+                "speech": speech or item["text"],
+                "motion": item["motion"],
+            }
+        )
+    return steps, clipped
 
 
 def clip_script(text: str, max_seconds: int) -> tuple[str, bool]:
@@ -283,7 +238,7 @@ def clip_script(text: str, max_seconds: int) -> tuple[str, bool]:
     cleaned = " ".join((text or "").split())
     if max_seconds <= 0 or not cleaned:
         return cleaned, False
-    budget = max(1, int(max_seconds * _WORDS_PER_SECOND))
+    budget = word_budget(max_seconds)
     words = cleaned.split(" ")
     if len(words) <= budget:
         return cleaned, False
@@ -296,12 +251,3 @@ def clip_script(text: str, max_seconds: int) -> tuple[str, bool]:
 def video_title(prompt: str) -> str:
     cleaned = re.sub(r"\s+", " ", prompt or "").strip()
     return (cleaned or "Expressive avatar lesson")[:80]
-
-
-def dedupe_matches(matches: list[Match]) -> list[Match]:
-    best: dict[str, Match] = {}
-    for match in matches:
-        current = best.get(match.label)
-        if current is None or match.score > current.score:
-            best[match.label] = match
-    return sorted(best.values(), key=lambda item: item.score, reverse=True)

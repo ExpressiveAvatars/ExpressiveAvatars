@@ -68,8 +68,8 @@ def make_board(width: int, height: int, seed: int = 3) -> tuple[np.ndarray, tupl
     ix0, iy0, ix1, iy1 = frame, frame, width - frame, height - frame - tray
 
     # Slate: lighter at the top left, darker toward the bottom right, with mottled tone.
-    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
-    light = 1.12 - 0.30 * ((xx / width) * 0.55 + (yy / height) * 0.45)
+    yy, xx = np.ogrid[0:height, 0:width]
+    light = 1.12 - 0.30 * ((xx.astype(np.float32) / width) * 0.55 + (yy.astype(np.float32) / height) * 0.45)
     base = np.array([24, 52, 45], np.float32)
     board = base[None, None, :] * light[..., None]
     mottle = np.asarray(

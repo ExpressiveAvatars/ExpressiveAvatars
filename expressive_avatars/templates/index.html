@@ -12,9 +12,12 @@
       --line: #e4ddd2;
       --paper: #f7f4ee;
       --card: #fffdf9;
+      --locked-bg: #f3efe7;
       --accent: #8c3d2f;
+      --accent-soft: #f6e7e3;
       --accent-ink: #fff;
       --ok: #1f6b45;
+      --ok-soft: #e3f1e9;
       --warn: #8a5a12;
     }
     * { box-sizing: border-box; }
@@ -24,20 +27,168 @@
       color: var(--ink);
       background: var(--paper);
     }
-    main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+    .layout {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      gap: 28px;
+      align-items: start;
+    }
+    .sidebar {
+      position: sticky;
+      top: 24px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .sidebar-title {
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 12px;
+      font-weight: 600;
+    }
+    .nav-steps {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .nav-step {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 10px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+    .nav-step:hover:not(.is-locked) { background: #faf7f2; }
+    .nav-step.is-active {
+      background: var(--accent-soft);
+      border-color: #dfb8af;
+    }
+    .nav-step.is-done {
+      background: #f5faf7;
+      border-color: #c9e2d3;
+    }
+    .nav-step.is-locked {
+      opacity: 0.52;
+      cursor: default;
+    }
+    .step-dot {
+      flex: 0 0 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 0.85rem;
+      font-weight: 700;
+      border: 1.5px solid #c9bfb1;
+      color: var(--muted);
+      background: #fff;
+      margin-top: 1px;
+    }
+    .nav-step.is-active .step-dot {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+    .nav-step.is-done .step-dot {
+      background: var(--ok);
+      border-color: var(--ok);
+      color: #fff;
+    }
+    .nav-step-body { min-width: 0; }
+    .nav-step-label {
+      display: block;
+      font-weight: 600;
+      font-size: 0.95rem;
+      line-height: 1.25;
+    }
+    .nav-step-sub {
+      display: block;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .sidebar-meta {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    main { min-width: 0; }
     h1 { font-size: 2rem; line-height: 1.15; margin: 0 0 8px; }
-    h2 { font-size: 1.15rem; margin: 0 0 12px; }
+    h2 { font-size: 1.15rem; margin: 0; }
+    h3 { font-size: 1rem; margin: 0 0 8px; }
     p { margin: 0 0 12px; }
-    .lede { color: var(--muted); max-width: 62ch; }
-    section {
+    .lede { color: var(--muted); max-width: 64ch; }
+    section.stage {
       background: var(--card);
       border: 1px solid var(--line);
       border-radius: 12px;
       padding: 18px;
       margin-top: 16px;
+      transition: opacity 0.2s ease, background 0.2s ease, border-color 0.2s ease;
     }
-    label { display: block; font-weight: 600; margin-bottom: 6px; }
-    textarea, select {
+    section.stage.is-active {
+      border-color: #d6a99f;
+      box-shadow: 0 1px 0 rgba(140, 61, 47, 0.08);
+    }
+    section.stage.is-locked {
+      background: var(--locked-bg);
+      opacity: 0.62;
+    }
+    section.stage.is-locked input,
+    section.stage.is-locked textarea {
+      background: #f5f2eb;
+      color: var(--muted);
+    }
+    fieldset.stage-fields {
+      border: 0;
+      margin: 0;
+      padding: 0;
+      min-width: 0;
+    }
+    .stage-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .pill {
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      background: #fff;
+    }
+    .stage.is-active .pill {
+      background: var(--accent-soft);
+      border-color: #dfb8af;
+      color: var(--accent);
+    }
+    .stage.is-done .pill {
+      background: var(--ok-soft);
+      border-color: #b7dec7;
+      color: var(--ok);
+    }
+    label { display: block; font-weight: 600; margin-bottom: 6px; margin-top: 10px; }
+    label:first-child { margin-top: 0; }
+    textarea, input[type="text"], input[type="number"], select {
       width: 100%;
       font: inherit;
       color: inherit;
@@ -46,7 +197,9 @@
       border-radius: 8px;
       padding: 10px 12px;
     }
-    textarea { min-height: 120px; resize: vertical; }
+    textarea { min-height: 110px; resize: vertical; }
+    textarea.compact { min-height: 70px; }
+    input[type="number"] { width: 110px; }
     button {
       font: 15px/1.2 inherit;
       background: var(--accent);
@@ -60,178 +213,530 @@
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
     .meta { color: var(--muted); font-size: 0.92rem; }
-    ul { margin: 8px 0 0; padding-left: 18px; }
     .note {
       background: #f8f1e4;
       border-radius: 8px;
       padding: 10px 12px;
       color: var(--warn);
     }
+    .step-card {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-top: 12px;
+      background: #faf7f2;
+    }
+    .budget-row {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-top: 12px;
+    }
+    .budget-row label { margin: 0; }
     video { width: 100%; margin-top: 12px; background: #111; border-radius: 8px; }
     code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
+    .back-link {
+      display: inline-block;
+      margin-bottom: 10px;
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.92rem;
+      font-weight: 600;
+    }
+    .back-link:hover { text-decoration: underline; }
+
+    @media (max-width: 860px) {
+      .layout { grid-template-columns: 1fr; gap: 16px; }
+      .sidebar { position: static; }
+      .nav-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 520px) {
+      .nav-steps { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <h1>Expressive Avatars</h1>
-    <p class="lede">Describe three steps on a blackboard. Each step is a short green-screen plate, and the line is drawn beside the fingertip.</p>
-
-    <section>
-      <h2>1. Lesson prompt</h2>
-      <label for="prompt">What should the avatar point to on the blackboard?</label>
-      <textarea id="prompt" placeholder="Point to step 1 on the blackboard: momentum is mass times velocity."></textarea>
-      <div class="row">
-        <button id="refine" type="button">Refine with BERT</button>
-        <button id="sample" class="secondary" type="button">Use sample lesson</button>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Video creation steps">
+      <p class="sidebar-title">Steps to Video</p>
+      <ol class="nav-steps">
+        <li class="nav-step is-active" data-nav="1" data-target="#stage-description">
+          <span class="step-dot" data-dot="1">1</span>
+          <span class="nav-step-body">
+            <span class="nav-step-label">Video description</span>
+            <span class="nav-step-sub" data-sub="1">In progress</span>
+          </span>
+        </li>
+        <li class="nav-step is-locked" data-nav="2" data-target="#stage-actions">
+          <span class="step-dot" data-dot="2">2</span>
+          <span class="nav-step-body">
+            <span class="nav-step-label">Blackboard actions</span>
+            <span class="nav-step-sub" data-sub="2">Complete Step 1 first</span>
+          </span>
+        </li>
+        <li class="nav-step is-locked" data-nav="3" data-target="#stage-prompt">
+          <span class="step-dot" data-dot="3">3</span>
+          <span class="nav-step-body">
+            <span class="nav-step-label">Video prompt</span>
+            <span class="nav-step-sub" data-sub="3">Complete Step 2 first</span>
+          </span>
+        </li>
+        <li class="nav-step is-locked" data-nav="4" data-target="#stage-render">
+          <span class="step-dot" data-dot="4">4</span>
+          <span class="nav-step-body">
+            <span class="nav-step-label">Final video</span>
+            <span class="nav-step-sub" data-sub="4">Generate prompt first</span>
+          </span>
+        </li>
+      </ol>
+      <div class="sidebar-meta">
+        <div>Prompt model: <strong id="model-name">Claude</strong></div>
+        <div>Avatar: <strong id="avatar-name">Dante</strong> (<span id="engine-name">avatar_iv</span>)</div>
       </div>
-      <p id="refine-status" class="meta"></p>
-    </section>
+    </aside>
 
-    <section id="review" hidden>
-      <h2>2. Review the script</h2>
-      <p class="meta">Avatar IV photo avatar: <span id="avatar-name">Dante</span>. Each step is its own green-screen plate. The fingertip is found locally and that step's line is drawn beside it. The plates share about <span id="max-seconds">10</span> seconds of speech.</p>
-      <div id="limitations"></div>
-      <p class="meta">Actions and objects</p>
-      <ul id="findings"></ul>
-      <p class="meta">Blackboard text</p>
-      <ul id="board"></ul>
-      <p class="meta">Scene plan <span id="scene-source"></span></p>
-      <ul id="scene"></ul>
-      <label><input id="use-scene" type="checkbox" checked style="width:auto"> Draw the board and props around the avatar</label>
-      <label for="script">Spoken script sent to HeyGen</label>
-      <textarea id="script"></textarea>
-      <div class="row">
-        <button id="generate" type="button">Generate video</button>
-      </div>
-      <p id="generate-status" class="meta"></p>
-      <div id="player"></div>
-    </section>
-  </main>
+    <main>
+      <a class="back-link" href="/">&larr; Back to overview</a>
+      <h1>Expressive Avatars</h1>
+      <p class="lede">
+        Follow the four steps below to describe your lesson, plan blackboard pointing actions,
+        review the generated HeyGen prompt, and render your finished avatar video.
+      </p>
+
+      <section id="stage-description" class="stage is-active">
+        <div class="stage-head">
+          <h2>1. Video description</h2>
+          <span class="pill" data-pill="1">Current step</span>
+        </div>
+        <fieldset class="stage-fields" data-fields="1">
+          <p class="meta">Write the full video description yourself, or enter a broad topic and expand it with Claude.</p>
+          <label for="description">What should the avatar video be about?</label>
+          <textarea id="description" placeholder="Example: The concept of momentum in physics using a Newton's cradle."></textarea>
+          <div class="row">
+            <button id="expand-btn" type="button" class="secondary">Expand with Claude</button>
+            <button id="continue-btn" type="button">Continue to blackboard actions</button>
+            <button id="sample-btn" type="button" class="secondary">Use sample topic</button>
+          </div>
+          <p id="description-status" class="meta"></p>
+        </fieldset>
+      </section>
+
+      <section id="stage-actions" class="stage is-locked">
+        <div class="stage-head">
+          <h2>2. Blackboard pointing actions</h2>
+          <span class="pill" data-pill="2">Locked — complete Step 1</span>
+        </div>
+        <fieldset class="stage-fields" data-fields="2" disabled>
+          <p class="meta">Specify what the avatar should point at on the blackboard as the lesson progresses (up to 3 steps), or let Claude suggest actions based on your description.</p>
+          <label for="actions">Blackboard items &amp; pointing sequence</label>
+          <textarea id="actions" placeholder="Step 1: p = m × v — Point to the momentum formula.&#10;Step 2: F = Δp / Δt — Point to how force changes momentum.&#10;Step 3: Cradle — Point to momentum transfer in the swinging spheres."></textarea>
+          <div class="row">
+            <button id="suggest-btn" type="button" class="secondary">Suggest actions with Claude</button>
+            <button id="build-prompt-btn" type="button">Generate video prompt (Claude)</button>
+          </div>
+          <p id="actions-status" class="meta"></p>
+        </fieldset>
+      </section>
+
+      <section id="stage-prompt" class="stage is-locked">
+        <div class="stage-head">
+          <h2>3. Review &amp; edit video generation prompt</h2>
+          <span class="pill" data-pill="3">Locked — complete Step 2</span>
+        </div>
+        <fieldset class="stage-fields" data-fields="3" disabled>
+          <p class="meta">
+            Claude combines your description and blackboard actions into a complete prompt and per-step plates.
+            Modify any field below before generating the video.
+          </p>
+          <div id="limitations"></div>
+
+          <label for="video-prompt">Complete video generation prompt</label>
+          <textarea id="video-prompt" placeholder="Your generated video prompt will appear here after Step 2."></textarea>
+
+          <div class="budget-row">
+            <label for="max-seconds-input">Speech duration cap (seconds):</label>
+            <input id="max-seconds-input" type="number" min="1" max="120" value="10">
+            <span id="word-budget-status" class="meta"></span>
+          </div>
+
+          <div id="steps-editor">
+            <p class="meta">Per-step blackboard text, spoken narration, and HeyGen motion prompts will appear here once generated.</p>
+          </div>
+
+          <div id="scene-panel">
+            <p class="meta">Scene plan <span id="scene-source"></span></p>
+            <ul id="scene"></ul>
+            <label class="meta"><input id="use-scene" type="checkbox" checked style="width:auto"> Draw the chalk board and props around the avatar</label>
+          </div>
+
+          <div class="row">
+            <button id="rebuild-btn" type="button" class="secondary">Regenerate prompt</button>
+          </div>
+        </fieldset>
+      </section>
+
+      <section id="stage-render" class="stage is-locked">
+        <div class="stage-head">
+          <h2>4. Generate final video</h2>
+          <span class="pill" data-pill="4">Locked — complete Step 3</span>
+        </div>
+        <fieldset class="stage-fields" data-fields="4" disabled>
+          <p class="meta">
+            Each step renders on HeyGen as a green-screen plate with the arm extended toward the board. The fingertip is tracked locally,
+            then the avatar is keyed onto the chalk board with a shadow and edge light, and each line writes itself on beside the point.
+            Rendering spends HeyGen pay-as-you-go API credits.
+          </p>
+          <div class="row">
+            <button id="generate-btn" type="button">Generate video</button>
+          </div>
+          <p id="generate-status" class="meta"></p>
+          <div id="player"></div>
+        </fieldset>
+      </section>
+    </main>
+  </div>
+
   <script>
-    const sample = "Point to step 1 on the blackboard: momentum is mass times velocity. Then point to step 2: force changes momentum. Then point to step 3: the cradle keeps moving.";
-    let review = null;
+    const sampleTopic = "The concept of momentum in physics using a Newton's cradle.";
+    let currentPlan = null;
+    let defaultMaxSeconds = 10;
 
-    const findings = document.querySelector("#findings");
-    const board = document.querySelector("#board");
-    const limitations = document.querySelector("#limitations");
+    const stageSections = {
+      1: document.querySelector("#stage-description"),
+      2: document.querySelector("#stage-actions"),
+      3: document.querySelector("#stage-prompt"),
+      4: document.querySelector("#stage-render"),
+    };
+    const stageState = { 1: "active", 2: "locked", 3: "locked", 4: "locked" };
 
-    function list(target, items, empty) {
-      target.replaceChildren();
-      if (!items.length) {
-        const item = document.createElement("li");
-        item.textContent = empty;
-        target.append(item);
-        return;
-      }
-      for (const text of items) {
-        const item = document.createElement("li");
-        item.textContent = text;
-        target.append(item);
+    const descriptionEl = document.querySelector("#description");
+    const descriptionStatusEl = document.querySelector("#description-status");
+    const actionsEl = document.querySelector("#actions");
+    const actionsStatusEl = document.querySelector("#actions-status");
+    const videoPromptEl = document.querySelector("#video-prompt");
+    const maxSecondsEl = document.querySelector("#max-seconds-input");
+    const wordBudgetEl = document.querySelector("#word-budget-status");
+    const stepsEditorEl = document.querySelector("#steps-editor");
+    const limitationsEl = document.querySelector("#limitations");
+    const generateStatusEl = document.querySelector("#generate-status");
+    const playerEl = document.querySelector("#player");
+
+    function setStageState(stepNum, state, subText) {
+      stageState[stepNum] = state;
+      const section = stageSections[stepNum];
+      const fields = document.querySelector(`[data-fields="${stepNum}"]`);
+      const pill = document.querySelector(`[data-pill="${stepNum}"]`);
+      const nav = document.querySelector(`[data-nav="${stepNum}"]`);
+      const dot = document.querySelector(`[data-dot="${stepNum}"]`);
+      const sub = document.querySelector(`[data-sub="${stepNum}"]`);
+
+      section.classList.remove("is-locked", "is-active", "is-done");
+      nav.classList.remove("is-locked", "is-active", "is-done");
+      section.classList.add(`is-${state}`);
+      nav.classList.add(`is-${state}`);
+      fields.disabled = state === "locked";
+
+      if (state === "locked") {
+        dot.textContent = String(stepNum);
+        pill.textContent = subText || `Locked — complete Step ${stepNum - 1}`;
+        sub.textContent = subText || `Complete Step ${stepNum - 1} first`;
+      } else if (state === "active") {
+        dot.textContent = String(stepNum);
+        pill.textContent = subText || "Ready";
+        sub.textContent = subText || "In progress";
+      } else {
+        dot.textContent = "✓";
+        pill.textContent = subText || "Completed";
+        sub.textContent = subText || "Completed";
       }
     }
 
-    fetch("/api/config").then((response) => response.json()).then((config) => {
-      document.querySelector("#avatar-name").textContent = config.avatar_name || "Dante";
-      if (config.max_seconds) document.querySelector("#max-seconds").textContent = config.max_seconds;
-    });
-
-    document.querySelector("#sample").addEventListener("click", () => {
-      document.querySelector("#prompt").value = sample;
-    });
-
-    document.querySelector("#refine").addEventListener("click", async () => {
-      const status = document.querySelector("#refine-status");
-      status.textContent = "Loading BERT and reading the prompt…";
-      const response = await fetch("/api/refine", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: document.querySelector("#prompt").value })
+    document.querySelectorAll(".nav-step").forEach((item) => {
+      item.addEventListener("click", () => {
+        const stepNum = Number(item.dataset.nav);
+        if (stageState[stepNum] === "locked") return;
+        const target = document.querySelector(item.dataset.target);
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
       });
-      const body = await response.json();
-      if (!response.ok) {
-        status.textContent = body.error || "The prompt could not be refined.";
-        return;
+    });
+
+    fetch("/api/config").then((r) => r.json()).then((config) => {
+      document.querySelector("#avatar-name").textContent = config.avatar_name || "Dante";
+      if (config.engine) document.querySelector("#engine-name").textContent = config.engine;
+      if (config.model) document.querySelector("#model-name").textContent = config.model;
+      if (config.max_seconds) {
+        defaultMaxSeconds = config.max_seconds;
+        maxSecondsEl.value = config.max_seconds;
       }
-      review = body;
-      document.querySelector("#script").value = body.script_text || "";
-      list(
-        findings,
-        [...(body.actions || []), ...(body.objects || [])].map((item) => `${item.label} (${item.score})`),
-        "No action or object stood out."
-      );
-      list(board, body.overlay_text || [], "No blackboard text was found.");
-      const scene = body.scene;
-      document.querySelector("#scene-source").textContent = scene ? `(${scene.source === "claude" ? "planned by " + scene.model : "offline rules"})` : "";
-      list(document.querySelector("#scene"), scene ? scene.steps.map((s) => `${s.title}: ${s.lines.join(" / ")}${s.props.length ? " | props: " + s.props.map((p) => p.kind).join(", ") : ""}`) : [], "Scene integration is off.");
-      limitations.replaceChildren();
-      for (const line of body.limitations || []) {
+      updateWordBudget();
+    });
+
+    function countWords(text) {
+      const trimmed = (text || "").trim();
+      return trimmed ? trimmed.split(/\s+/).length : 0;
+    }
+
+    function readStepsFromEditor() {
+      const cards = stepsEditorEl.querySelectorAll(".step-card");
+      return Array.from(cards).map((card, idx) => ({
+        index: Number(card.dataset.index) || (idx + 1),
+        board: card.querySelector("[data-field='board']").value,
+        speech: card.querySelector("[data-field='speech']").value,
+        motion: card.querySelector("[data-field='motion']").value,
+      }));
+    }
+
+    function updateWordBudget() {
+      const seconds = Math.max(1, Number(maxSecondsEl.value) || defaultMaxSeconds);
+      const budget = seconds * 2;
+      const steps = readStepsFromEditor();
+      const words = steps.reduce((sum, step) => sum + countWords(step.speech), 0);
+      const warning = words > budget ? " (exceeds cap; extra words will be clipped on submit)" : "";
+      wordBudgetEl.textContent = `${words} / ${budget} words (~${seconds}s cap)${warning}`;
+    }
+
+    function renderStepsEditor(steps) {
+      stepsEditorEl.replaceChildren();
+      for (const step of steps) {
+        const card = document.createElement("div");
+        card.className = "step-card";
+        card.dataset.index = String(step.index);
+
+        const heading = document.createElement("h3");
+        heading.textContent = `Step ${step.index}`;
+        card.append(heading);
+
+        const boardLabel = document.createElement("label");
+        boardLabel.textContent = "Blackboard text";
+        const boardInput = document.createElement("input");
+        boardInput.type = "text";
+        boardInput.dataset.field = "board";
+        boardInput.value = step.board || "";
+
+        const speechLabel = document.createElement("label");
+        speechLabel.textContent = "Spoken narration";
+        const speechInput = document.createElement("textarea");
+        speechInput.className = "compact";
+        speechInput.dataset.field = "speech";
+        speechInput.value = step.speech || "";
+        speechInput.addEventListener("input", updateWordBudget);
+
+        const motionLabel = document.createElement("label");
+        motionLabel.textContent = "HeyGen motion prompt";
+        const motionInput = document.createElement("textarea");
+        motionInput.className = "compact";
+        motionInput.dataset.field = "motion";
+        motionInput.value = step.motion || "";
+
+        card.append(boardLabel, boardInput, speechLabel, speechInput, motionLabel, motionInput);
+        stepsEditorEl.append(card);
+      }
+      updateWordBudget();
+    }
+
+    function renderPlan(plan) {
+      currentPlan = plan;
+      videoPromptEl.value = plan.video_prompt || "";
+      limitationsEl.replaceChildren();
+      for (const line of plan.limitations || []) {
         const note = document.createElement("p");
         note.className = "note";
         note.textContent = line;
-        limitations.append(note);
+        limitationsEl.append(note);
       }
-      document.querySelector("#review").hidden = false;
-      status.textContent = `Refined with ${body.model}. ${body.tokens.length} tokens. Edit the script, then generate.`;
+      renderStepsEditor(plan.steps || []);
+      renderScene(plan.scene);
+      setStageState(2, "done", "Completed");
+      setStageState(3, "active", "Ready to review");
+      setStageState(4, "active", "Ready to render");
+    }
+
+    function renderScene(scene) {
+      const source = document.querySelector("#scene-source");
+      const list = document.querySelector("#scene");
+      source.textContent = scene ? `(${scene.source === "claude" ? "planned by " + scene.model : "offline rules"})` : "";
+      list.replaceChildren();
+      const items = scene && scene.steps ? scene.steps.map((s) => `${s.title}: ${s.lines.join(" / ")}${s.props.length ? " | props: " + s.props.map((p) => p.kind).join(", ") : ""}`) : ["Scene integration is off."];
+      for (const text of items) {
+        const li = document.createElement("li");
+        li.textContent = text;
+        list.append(li);
+      }
+    }
+
+    function boardsEdited(steps) {
+      const planned = (currentPlan && currentPlan.steps) || [];
+      return steps.length !== planned.length || steps.some((step, i) => step.board !== planned[i].board);
+    }
+
+    function unlockActionsStage() {
+      if (!descriptionEl.value.trim()) {
+        descriptionStatusEl.textContent = "Enter a topic or video description first.";
+        return false;
+      }
+      setStageState(1, "done", "Completed");
+      if (stageState[2] === "locked") {
+        setStageState(2, "active", "Ready");
+      }
+      return true;
+    }
+
+    document.querySelector("#sample-btn").addEventListener("click", () => {
+      descriptionEl.value = sampleTopic;
+      descriptionStatusEl.textContent = "Sample topic loaded. Expand with Claude or edit directly.";
     });
 
-    document.querySelector("#generate").addEventListener("click", async () => {
-      const status = document.querySelector("#generate-status");
-      const player = document.querySelector("#player");
-      player.replaceChildren();
-      if (!review) {
-        status.textContent = "Refine a prompt first.";
+    document.querySelector("#continue-btn").addEventListener("click", () => {
+      if (unlockActionsStage()) {
+        descriptionStatusEl.textContent = "Description ready. Specify or suggest blackboard pointing actions in Step 2.";
+        stageSections[2].scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+
+    document.querySelector("#expand-btn").addEventListener("click", async () => {
+      const brief = descriptionEl.value.trim();
+      if (!brief) {
+        descriptionStatusEl.textContent = "Enter a brief topic before expanding with Claude.";
         return;
       }
-      const seconds = document.querySelector("#max-seconds").textContent;
-      const plates = Math.max(1, (review.overlay_text || []).length);
-      status.textContent = `Submitting ${plates} green-screen plate(s), about ${seconds} seconds of speech in total. This render spends API credits.`;
+      descriptionStatusEl.textContent = "Expanding video description with Claude…";
+      const response = await fetch("/api/describe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief }),
+      });
+      const body = await response.json();
+      if (!response.ok) {
+        descriptionStatusEl.textContent = body.error || "Could not expand description.";
+        return;
+      }
+      descriptionEl.value = body.description || brief;
+      unlockActionsStage();
+      descriptionStatusEl.textContent = `Detailed description generated with ${body.model}. Edit if needed, or proceed to Step 2.`;
+    });
+
+    document.querySelector("#suggest-btn").addEventListener("click", async () => {
+      if (!unlockActionsStage()) return;
+      actionsStatusEl.textContent = "Suggesting blackboard pointing actions with Claude…";
+      const response = await fetch("/api/suggest-actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: descriptionEl.value }),
+      });
+      const body = await response.json();
+      if (!response.ok) {
+        actionsStatusEl.textContent = body.error || "Could not suggest blackboard actions.";
+        return;
+      }
+      actionsEl.value = body.actions_text || "";
+      actionsStatusEl.textContent = `Actions suggested with ${body.model}. Review or edit them, then generate the video prompt.`;
+    });
+
+    async function buildVideoPrompt() {
+      if (!unlockActionsStage()) return;
+      if (!actionsEl.value.trim()) {
+        actionsStatusEl.textContent = "Enter blackboard actions or click Suggest actions first.";
+        return;
+      }
+      actionsStatusEl.textContent = "Building complete HeyGen video prompt with Claude…";
+      const response = await fetch("/api/build-prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          description: descriptionEl.value,
+          actions_text: actionsEl.value,
+          max_seconds: Number(maxSecondsEl.value) || defaultMaxSeconds,
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok) {
+        actionsStatusEl.textContent = body.error || "Could not generate video prompt.";
+        return;
+      }
+      renderPlan(body);
+      actionsStatusEl.textContent = `Video prompt generated with ${body.model}. Review and edit in Step 3 before rendering.`;
+      stageSections[3].scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    document.querySelector("#build-prompt-btn").addEventListener("click", buildVideoPrompt);
+    document.querySelector("#rebuild-btn").addEventListener("click", buildVideoPrompt);
+    maxSecondsEl.addEventListener("input", updateWordBudget);
+
+    document.querySelector("#generate-btn").addEventListener("click", async () => {
+      playerEl.replaceChildren();
+      const steps = readStepsFromEditor();
+      if (!steps.length) {
+        generateStatusEl.textContent = "Generate a video prompt first.";
+        return;
+      }
+      const seconds = Math.max(1, Number(maxSecondsEl.value) || defaultMaxSeconds);
+      setStageState(3, "done", "Submitted");
+      setStageState(4, "active", "Rendering…");
+      generateStatusEl.textContent = `Submitting ${steps.length} green-screen plate(s), up to ${seconds}s of speech. This render spends HeyGen API credits.`;
       const response = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          script_text: document.querySelector("#script").value,
-          original_prompt: review.original_prompt,
-          overlay_text: review.overlay_text,
-          actions: review.actions,
-          objects: review.objects,
-          title: review.original_prompt,
-          scene: review.scene || null,
-          scene_integration: document.querySelector("#use-scene").checked
-        })
+          description: descriptionEl.value,
+          actions_text: actionsEl.value,
+          video_prompt: videoPromptEl.value,
+          title: currentPlan ? currentPlan.title : "",
+          max_seconds: seconds,
+          steps,
+          // Edited board text makes the planned scene stale, so the server re-plans it offline.
+          scene: currentPlan && !boardsEdited(steps) ? currentPlan.scene || null : null,
+          scene_integration: document.querySelector("#use-scene").checked,
+        }),
       });
       const body = await response.json();
-      if (body.script_text) document.querySelector("#script").value = body.script_text;
+      if (body.steps) {
+        renderStepsEditor(body.steps);
+      }
       if (!response.ok) {
-        status.textContent = body.error || "HeyGen did not start a render.";
+        setStageState(4, "active", "Error");
+        generateStatusEl.textContent = body.error || "HeyGen did not start a render.";
         return;
       }
-      const limit = body.clipped ? " The script was shortened to stay inside the time limit." : "";
-      status.textContent = `Rendering ${body.id}.${limit} This usually takes a few minutes.`;
+      const limit = body.clipped ? " Speech was clipped to stay inside the duration cap." : "";
+      generateStatusEl.textContent = `Rendering ${body.id}.${limit} This usually takes a few minutes.`;
       poll(body.id);
     });
 
     async function poll(id) {
-      const status = document.querySelector("#generate-status");
-      const response = await fetch(`/api/videos/${id}`);
-      const body = await response.json();
+      let response;
+      let body;
+      try {
+        response = await fetch(`/api/videos/${id}`);
+        body = await response.json();
+      } catch (error) {
+        generateStatusEl.textContent = "The status check could not reach the local server. Retrying.";
+        setTimeout(() => poll(id), 5000);
+        return;
+      }
       if (body.error && body.status !== "completed") {
-        status.textContent = body.error;
+        setStageState(4, "active", "Error");
+        generateStatusEl.textContent = body.error;
         return;
       }
       if (body.local_url) {
-        const flagged = (body.quality || []).filter((q) => q.flagged).length;
-        status.textContent = flagged ? `Render complete. ${flagged} step(s) need a look: ${(body.quality.find((q) => q.flagged).warnings || []).join(" ")}` : "Render complete.";
+        setStageState(4, "done", "Video ready");
+        const flagged = (body.quality || []).filter((q) => q.flagged);
+        generateStatusEl.textContent = flagged.length
+          ? `Render complete. ${flagged.length} step(s) need a look: ${(flagged[0].warnings || []).join(" ")}`
+          : "Render complete.";
         const video = document.createElement("video");
         video.controls = true;
         video.src = body.local_url;
-        document.querySelector("#player").replaceChildren(video);
+        playerEl.replaceChildren(video);
         return;
       }
       if (body.status === "failed") {
-        status.textContent = body.failure_message || "HeyGen marked the video as failed.";
+        setStageState(4, "active", "Failed");
+        generateStatusEl.textContent = body.failure_message || "HeyGen marked the video as failed.";
         return;
       }
-      status.textContent = body.detail || `Rendering ${id}: ${body.status || "in progress"}.`;
+      generateStatusEl.textContent = body.detail || `Rendering ${id}: ${body.status || "in progress"}.`;
       setTimeout(() => poll(id), 5000);
     }
   </script>

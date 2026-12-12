@@ -1,8 +1,8 @@
 """Scene director: one call to a frontier model (Claude) that plans the board and props.
 
-The BERT stage in bert_prompt.py finds actions and objects in the prompt. This stage takes that
-output plus the three lesson steps and asks Claude to decide what is shown on the board for each
-step: a short title, up to three tidy lines of text, and which props (if any) appear.
+The prompt stages in frontier_prompt.py write each step's board line and narration. This stage
+takes those steps and asks Claude to decide what is shown on the board for each step: a short
+title, up to three tidy lines of text, and which props (if any) appear.
 
 The call is optional. With no API key, or any failure, `plan` returns the offline rules from
 plan.py so the video can still be built. The model never draws anything. It returns JSON, and
@@ -91,7 +91,7 @@ class SceneDirector:
             return fallback_plan(
                 steps,
                 labels,
-                note=f"The scene director call failed ({type(exc).__name__}), so the offline rules were used.",
+                note=f"The scene director call failed ({exc}), so the offline rules were used.",
             )
 
     def build_message(self, steps: list[dict], object_labels: list[str], prompt: str) -> str:
@@ -122,7 +122,9 @@ class SceneDirector:
             timeout=self.timeout,
         )
         if response.status_code >= 400:
-            raise requests.HTTPError(f"Anthropic API returned HTTP {response.status_code}.")
+            from expressive_avatars.frontier_prompt import api_error_message
+
+            raise requests.HTTPError(api_error_message(response))
         body = response.json()
         text = "".join(
             block.get("text", "") for block in body.get("content", []) if block.get("type") == "text"
