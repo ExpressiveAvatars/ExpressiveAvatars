@@ -56,12 +56,14 @@ class HeyGenClient:
             "aspect_ratio": aspect_ratio,
             "resolution": resolution,
             "background": background_setting(background),
-            "engine": {"type": engine},
+            "engine": _engine_payload(engine),
             "fit": "contain",
         }
         if motion_prompt:
             payload["motion_prompt"] = motion_prompt
-            payload["expressiveness"] = expressiveness or "medium"
+            # Avatar V rejects expressiveness; that control is Avatar IV only.
+            if _uses_expressiveness(engine):
+                payload["expressiveness"] = expressiveness or "medium"
         if remove_background:
             payload["remove_background"] = True
         if voice_id:
@@ -79,8 +81,9 @@ class HeyGenClient:
         resolution: str = "1080p",
         engine: str = "avatar_iv",
         motion_prompt: str = "",
+        expressiveness: str = "medium",
     ) -> dict:
-        """One lesson step on a flat green screen, so the fingertip can be found locally."""
+        """Green-screen plate for local keying. One call can cover the whole lesson."""
         return self.create_video(
             script_text=script_text,
             avatar_id=avatar_id,
@@ -92,7 +95,7 @@ class HeyGenClient:
             engine=engine,
             motion_prompt=motion_prompt,
             remove_background=True,
-            expressiveness="low",
+            expressiveness=expressiveness or "medium",
         )
 
     def upload_image(self, image: bytes) -> str:
@@ -144,12 +147,13 @@ class HeyGenClient:
                 "type": "avatar",
                 "avatar_id": avatar_id,
                 "script": step["speech"],
-                "engine": {"type": engine},
+                "engine": _engine_payload(engine),
                 "motion_prompt": step["motion"],
-                "expressiveness": "low",
                 "remove_background": True,
                 "background": background,
             }
+            if _uses_expressiveness(engine):
+                scene_input["expressiveness"] = "low"
             if voice_id:
                 scene_input["voice_id"] = voice_id
             scenes.append({"type": "avatar_video", "input": scene_input})
@@ -239,6 +243,22 @@ def _json_body(response) -> dict:
     except ValueError:
         return {}
     return body if isinstance(body, dict) else {}
+
+
+def _engine_name(engine: str) -> str:
+    return (engine or "avatar_iv").strip().lower() or "avatar_iv"
+
+
+def _uses_expressiveness(engine: str) -> bool:
+    return _engine_name(engine) == "avatar_iv"
+
+
+def _engine_payload(engine: str) -> dict:
+    name = _engine_name(engine)
+    payload: dict = {"type": name}
+    if name == "avatar_v":
+        payload["more_blinking"] = True
+    return payload
 
 
 def background_setting(value: str) -> dict:

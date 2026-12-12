@@ -56,20 +56,25 @@ def key_green(frame: np.ndarray) -> KeyedFrame:
     dominance = g - np.maximum(r, b)
 
     # How much of each pixel is background, then how much is avatar.
+    # Slightly tighter thresholds cut green fringe on hair and shoulders.
     raw = np.clip(1.0 - dominance / BACKGROUND_DOMINANCE, 0.0, 1.0)
-    alpha = smoothstep(0.10, 0.90, raw)
+    alpha = smoothstep(0.14, 0.88, raw)
 
     # Edge pixels are part green screen. Subtract the green back out to recover the avatar color.
     mixed = (raw < 0.98)[..., None]
     unmixed = (f - (1.0 - raw)[..., None] * _GREEN) / np.maximum(raw, 0.05)[..., None]
     fg = np.where(mixed, np.clip(unmixed, 0.0, 1.0), f)
     # Whatever green is left (hair, glasses, white clothes) is capped at the red/blue level.
-    cap = np.maximum(fg[..., 0], fg[..., 2]) + 0.015
+    cap = np.maximum(fg[..., 0], fg[..., 2]) + 0.008
     fg[..., 1] = np.minimum(fg[..., 1], cap)
+    # Second despill pass on near-edge pixels that still read green.
+    edgeish = (alpha > 0.05) & (alpha < 0.98)
+    spill_left = fg[..., 1] - np.maximum(fg[..., 0], fg[..., 2])
+    fg[..., 1] = np.where(edgeish & (spill_left > 0.02), np.maximum(fg[..., 0], fg[..., 2]) + 0.01, fg[..., 1])
 
-    # Pull the matte in by one pixel and feather it, so no bright rim is left around the avatar.
+    # Pull the matte in and feather it so no bright rim is left around the avatar.
     matte = Image.fromarray((alpha * 255.0).astype(np.uint8), "L")
-    matte = matte.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(0.8))
+    matte = matte.filter(ImageFilter.MinFilter(5)).filter(ImageFilter.GaussianBlur(1.0))
     alpha = np.asarray(matte, np.float32) / 255.0
 
     edge = (alpha > 0.05) & (alpha < 0.95)

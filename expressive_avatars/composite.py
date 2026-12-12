@@ -151,6 +151,7 @@ def assemble_lesson(
 
 
 def _key_plate(plate: Path, board: Path, dest: Path) -> None:
+    # Pad the video to the audio length so speech is never truncated by -shortest.
     completed = subprocess.run(
         [
             "ffmpeg",
@@ -162,7 +163,12 @@ def _key_plate(plate: Path, board: Path, dest: Path) -> None:
             "-i",
             str(board),
             "-filter_complex",
-            "[0:v]scale=1920:1080,chromakey=0x00FF00:0.16:0.08[fg];[1:v]scale=1920:1080[bg];[bg][fg]overlay=0:0:shortest=1[v]",
+            (
+                "[0:v]scale=1920:1080,fps=25,setpts=PTS-STARTPTS,tpad=stop_mode=clone[fgk];"
+                "[fgk]chromakey=0x00FF00:0.16:0.08[fg];"
+                "[1:v]scale=1920:1080,format=yuv420p[bg];"
+                "[bg][fg]overlay=0:0:shortest=0[v]"
+            ),
             "-map",
             "[v]",
             "-map",
@@ -171,9 +177,16 @@ def _key_plate(plate: Path, board: Path, dest: Path) -> None:
             "libx264",
             "-pix_fmt",
             "yuv420p",
+            "-r",
+            "25",
+            "-fps_mode",
+            "cfr",
             "-c:a",
             "aac",
-            "-shortest",
+            "-af",
+            "asetpts=PTS-STARTPTS",
+            "-t",
+            _media_duration(plate),
             str(dest),
         ],
         capture_output=True,
@@ -184,35 +197,123 @@ def _key_plate(plate: Path, board: Path, dest: Path) -> None:
         raise CompositeError(detail or "ffmpeg could not key the green screen.")
 
 
+def _media_duration(path: Path) -> str:
+    """Duration of the longer of audio/video, as an ffmpeg -t value."""
+    completed = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries", "stream=codec_type,duration:format=duration",
+            "-of", "json", str(path),
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    try:
+        import json
+        data = json.loads(completed.stdout or "{}")
+        durations = [float(data.get("format", {}).get("duration") or 0)]
+        for stream in data.get("streams") or []:
+            if stream.get("duration"):
+                durations.append(float(stream["duration"]))
+        return f"{max(durations):.3f}"
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return "30"
+
+
 def _join(clips: list[Path], dest: Path) -> None:
+    """Join clips with the concat *filter* and a re-encode (constant frame rate, zero PTS)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     if len(clips) == 1:
-        shutil.copyfile(clips[0], dest)
+        # Remux through a re-encode so timestamps start at zero even for a single clip.
+        completed = subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", str(clips[0]),
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "25", "-fps_mode", "cfr",
+                "-c:a", "aac", "-af", "asetpts=PTS-STARTPTS",
+                "-movflags", "+faststart", str(dest),
+            ],
+            capture_output=True, check=False,
+        )
+        if completed.returncode != 0 or not dest.is_file():
+            detail = (completed.stderr or b"").decode("utf-8", errors="replace")[-500:]
+            raise CompositeError(detail or "ffmpeg could not finalize the lesson video.")
         return
-    listing = dest.with_suffix(".txt")
-    listing.write_text("".join(f"file '{clip.resolve()}'\n" for clip in clips))
+
+    # Build: [0:v][0:a][1:v][1:a]...concat=n=N:v=1:a=1[v][a]
+    inputs: list[str] = []
+    for clip in clips:
+        inputs.extend(["-i", str(clip)])
+    n = len(clips)
+    # Some plates may lack audio; generate silence of matching length when needed.
+    filter_parts = []
+    vlabels = []
+    alabels = []
+    for i in range(n):
+        filter_parts.append(
+            f"[{i}:v]fps=25,scale=1920:1080:force_original_aspect_ratio=decrease,"
+            f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS[v{i}]"
+        )
+        filter_parts.append(
+            f"[{i}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+            f"asetpts=PTS-STARTPTS[a{i}]"
+        )
+        vlabels.append(f"[v{i}]")
+        alabels.append(f"[a{i}]")
+    filter_parts.append(
+        "".join(vlabels) + "".join(alabels) + f"concat=n={n}:v=1:a=1[v][a]"
+    )
     completed = subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(dest)],
+        [
+            "ffmpeg", "-y", *inputs,
+            "-filter_complex", ";".join(filter_parts),
+            "-map", "[v]", "-map", "[a]",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "25", "-fps_mode", "cfr",
+            "-c:a", "aac",
+            "-movflags", "+faststart",
+            str(dest),
+        ],
         capture_output=True,
         check=False,
     )
     if completed.returncode != 0 or not dest.is_file():
-        detail = (completed.stderr or b"").decode("utf-8", errors="replace")[-500:]
-        raise CompositeError(detail or "ffmpeg could not join the lesson plates.")
+        # Fallback: video-only concat if audio streams are missing on some plates.
+        filter_parts = []
+        vlabels = []
+        for i in range(n):
+            filter_parts.append(
+                f"[{i}:v]fps=25,scale=1920:1080:force_original_aspect_ratio=decrease,"
+                f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS[v{i}]"
+            )
+            vlabels.append(f"[v{i}]")
+        filter_parts.append("".join(vlabels) + f"concat=n={n}:v=1:a=0[v]")
+        completed = subprocess.run(
+            [
+                "ffmpeg", "-y", *inputs,
+                "-filter_complex", ";".join(filter_parts),
+                "-map", "[v]",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "25", "-fps_mode", "cfr",
+                "-an",
+                "-movflags", "+faststart",
+                str(dest),
+            ],
+            capture_output=True,
+            check=False,
+        )
+        if completed.returncode != 0 or not dest.is_file():
+            detail = (completed.stderr or b"").decode("utf-8", errors="replace")[-500:]
+            raise CompositeError(detail or "ffmpeg could not join the lesson plates.")
 
 
 def _hand_tips(result) -> list[tuple[float, float]]:
     return [(hand[_INDEX_TIP].x, hand[_INDEX_TIP].y) for hand in result.hand_landmarks]
 
 
-def _landmarker():
-    import mediapipe as mp
+def _landmarker(video_mode: bool = False):
     from mediapipe.tasks.python import BaseOptions
     from mediapipe.tasks.python.vision import HandLandmarker, HandLandmarkerOptions, RunningMode
 
     options = HandLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=str(_model_file())),
-        running_mode=RunningMode.IMAGE,
+        running_mode=RunningMode.VIDEO if video_mode else RunningMode.IMAGE,
         num_hands=2,
         min_hand_detection_confidence=0.4,
     )

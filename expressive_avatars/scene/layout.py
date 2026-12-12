@@ -91,9 +91,9 @@ def plan_layout(
     prop_kinds: list[str],
     prop_scales: list[float],
     prop_slots: list[str],
-    connector: bool = True,
+    connector: bool = False,
 ) -> Layout:
-    """Place the text block, props, and pointer line. `fingertip` is in 0..1 frame coordinates."""
+    """Place the text block and props. `fingertip` is in 0..1 frame coordinates."""
     W, H = frame_width, frame_height
     ix0, iy0, ix1, iy1 = interior
     pad = int(W * 0.025)
@@ -104,15 +104,28 @@ def plan_layout(
         warnings.append("No avatar was found in the plate, so the board assumes a centered avatar.")
 
     tip = (fingertip[0] * W, fingertip[1] * H) if fingertip else None
+    # Inflate the avatar box so chalk never sits under arms or hair.
+    clear = max(gap, int(W * 0.045))
+    safe = Footprint(
+        max(ix0, footprint.x0 - clear),
+        max(iy0, footprint.y0 - clear // 2),
+        min(ix1, footprint.x1 + clear),
+        min(iy1, footprint.y1 + clear // 2),
+    )
+    footprint = safe
     strips = {
         "left": (ix0 + pad, footprint.x0 - gap),
         "right": (footprint.x1 + gap, ix1 - pad),
     }
     width_of = {side: max(0, b - a) for side, (a, b) in strips.items()}
+    # Prefer the roomier side. Only follow the fingertip when that side is wide enough.
+    roomier = "left" if width_of["left"] >= width_of["right"] else "right"
+    min_text_w = int(W * 0.18)
     if tip is not None:
-        side = "left" if tip[0] < footprint.center_x else "right"
+        tip_side = "left" if tip[0] < footprint.center_x else "right"
+        side = tip_side if width_of[tip_side] >= min_text_w else roomier
     else:
-        side = "left" if width_of["left"] >= width_of["right"] else "right"
+        side = roomier
     other = "right" if side == "left" else "left"
 
     # Honor a forced slot from the scene plan for the first prop only.
@@ -122,7 +135,6 @@ def plan_layout(
             other = side  # explicitly share the strip with the text
 
     min_prop_w = int(W * 0.17)
-    min_text_w = int(W * 0.14)
     stack_props = bool(prop_kinds) and (other == side or width_of[other] < min_prop_w)
 
     text_strip = strips[side]
@@ -139,13 +151,22 @@ def plan_layout(
     if not block.fits:
         warnings.append("The text is long for this space, so it was set in a smaller size.")
 
-    desired_center = tip[1] if tip is not None else (iy0 + iy1) * 0.42
+    # Keep titles high on the board so the avatar torso does not cover them.
+    desired_center = tip[1] if tip is not None else (iy0 + iy1) * 0.32
     text_y = int(desired_center - block.height / 2)
     top_limit = iy0 + pad
-    text_y = max(top_limit, min(text_y, iy0 + pad + board_h - block.height))
+    # Leave the lower third of the board clear of the avatar's chest/hips.
+    bottom_limit = min(iy0 + pad + board_h - block.height, int(H * 0.48) - block.height)
+    text_y = max(top_limit, min(text_y, max(top_limit, bottom_limit)))
     if stack_props:
         text_y = top_limit + int(board_h * 0.04)  # keep the top clear for the props below
     text_x = int(text_strip[0] + max(0, (text_strip[1] - text_strip[0] - block.width) / 2))
+    # Nudge text farther from the avatar edge when the strip is wide enough.
+    away = int(W * 0.012)
+    if side == "left" and text_x + block.width + away < footprint.x0 - gap:
+        text_x = max(text_strip[0], text_x - away)
+    elif side == "right" and text_x - away > footprint.x1 + gap:
+        text_x = min(text_strip[1] - block.width, text_x + away)
 
     layout = Layout(side, text_x, text_y, block, warnings=warnings)
 

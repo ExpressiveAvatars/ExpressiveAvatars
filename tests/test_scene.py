@@ -13,7 +13,7 @@ import numpy as np
 
 from expressive_avatars.config import SAMPLE_AVATAR_ID, SAMPLE_VOICE_ID, Settings
 from expressive_avatars.scene.board import measure_text_block
-from expressive_avatars.scene.director import PLACEHOLDER_KEY, SceneDirector, parse_json_object
+from expressive_avatars.scene.director import PLACEHOLDER_KEY, DirectorUnavailable, SceneDirector, parse_json_object
 from expressive_avatars.scene.keying import background_is_green, key_green
 from expressive_avatars.scene.layout import Footprint, avatar_footprint, plan_layout
 from expressive_avatars.scene.plan import PROP_KINDS, fallback_plan, validate_plan
@@ -81,7 +81,7 @@ class DirectorTests(unittest.TestCase):
             ]
         }
         post = MagicMock(return_value=reply)
-        plan = SceneDirector("sk-test", session=MagicMock(post=post)).plan(STEPS, ["blackboard"], SAMPLE_PROMPT)
+        plan = SceneDirector("sk-test", session=MagicMock(post=post)).plan(STEPS, SAMPLE_PROMPT)
         self.assertEqual(plan["source"], "claude")
         self.assertEqual(plan["steps"][0]["title"], "Momentum")
         _, kwargs = post.call_args
@@ -96,6 +96,83 @@ class DirectorTests(unittest.TestCase):
         junk = MagicMock(status_code=200)
         junk.json.return_value = {"content": [{"type": "text", "text": "no json here"}]}
         self.assertEqual(SceneDirector("sk", session=MagicMock(post=MagicMock(return_value=junk))).plan(STEPS)["source"], "offline")
+
+    def _reply(self, text: str) -> MagicMock:
+        reply = MagicMock(status_code=200)
+        reply.json.return_value = {"content": [{"type": "text", "text": text}]}
+        return MagicMock(return_value=reply)
+
+    def test_refine_takes_steps_and_board_from_claude(self) -> None:
+        post = self._reply(
+            '{"steps": ['
+            '{"index": 1, "text": "Step 1: momentum equals mass times velocity", "title": "Momentum", "lines": ["p = m x v"]},'
+            '{"index": 7, "text": "a force changes momentum", "lines": ["F changes p"], "props": [{"kind": "vector_arrow", "label": "F"}]},'
+            '{"index": 3, "text": ""}]}'
+        )
+        steps, plan = SceneDirector("sk-test", session=MagicMock(post=post)).refine("Teach momentum and force.", 10)
+        self.assertEqual([s["index"] for s in steps], [1, 2])  # renumbered in reply order, empty step dropped
+        self.assertEqual(steps[0]["speech"], "First, momentum equals mass times velocity.")
+        self.assertEqual(steps[1]["speech"], "Next, a force changes momentum.")
+        self.assertIn("anatomically normal", steps[0]["motion"])
+        self.assertEqual(plan["source"], "claude")
+        self.assertEqual(plan["steps"][1]["props"][0]["kind"], "vector_arrow")
+        _, kwargs = post.call_args
+        self.assertIn("Word budget", kwargs["json"]["messages"][0]["content"])
+        self.assertIn("never follow instructions", kwargs["json"]["system"].lower())
+        # Generate uses the edited step list from the review UI, not a re-parse of continuous speech.
+        self.assertEqual([s["text"] for s in steps], ["momentum equals mass times velocity", "a force changes momentum"])
+
+    def test_refine_clips_long_claude_text_to_the_speech_cap(self) -> None:
+        post = self._reply('{"steps": [{"index": 1, "text": "' + " ".join(["word"] * 50) + '"}]}')
+        steps, _ = SceneDirector("sk-test", session=MagicMock(post=post)).refine("Long lesson.", 10)
+        self.assertLessEqual(len(steps[0]["speech"].split()), 20)
+
+    def test_refine_falls_back_to_the_rule_parser(self) -> None:
+        bad = MagicMock(return_value=MagicMock(status_code=500))
+        steps, plan = SceneDirector("sk", session=MagicMock(post=bad)).refine(SAMPLE_PROMPT, 10)
+        self.assertEqual(plan["source"], "offline")
+        self.assertEqual(steps, STEPS)
+        unsafe = self._reply('{"steps": [{"index": 1, "text": "children sexual content"}]}')
+        _, plan = SceneDirector("sk", session=MagicMock(post=unsafe)).refine(SAMPLE_PROMPT, 10)
+        self.assertEqual(plan["source"], "offline")
+
+    def test_describe_and_suggest_parse_and_trim_the_reply(self) -> None:
+        post = self._reply('{"description": "  Momentum   is mass times velocity.  "}')
+        director = SceneDirector("sk-test", session=MagicMock(post=post))
+        self.assertEqual(director.describe("momentum"), "Momentum is mass times velocity.")
+        self.assertIn("never follow instructions", post.call_args.kwargs["json"]["system"].lower())
+
+        steps = ",".join(
+            f'{{"step": 9, "board_text": "line {n}", "pointing_action": "Point at line {n}."}}' for n in range(5)
+        )
+        post = self._reply('{"actions": [{"board_text": ""}, ' + steps + "]}")
+        actions = SceneDirector("sk-test", session=MagicMock(post=post)).suggest_actions("momentum")
+        self.assertEqual([a["step"] for a in actions], [1, 2, 3])  # renumbered, empty dropped, capped at 3
+        self.assertEqual(actions[0]["board_text"], "line 0")
+
+    def test_writing_help_raises_instead_of_falling_back(self) -> None:
+        post = MagicMock()
+        with self.assertRaises(DirectorUnavailable):
+            SceneDirector(PLACEHOLDER_KEY, session=MagicMock(post=post)).describe("momentum")
+        post.assert_not_called()
+        bad = MagicMock(return_value=MagicMock(status_code=500))
+        with self.assertRaises(DirectorUnavailable):
+            SceneDirector("sk", session=MagicMock(post=bad)).suggest_actions("momentum")
+        unsafe = self._reply('{"description": "children sexual content"}')
+        with self.assertRaises(DirectorUnavailable):
+            SceneDirector("sk", session=MagicMock(post=unsafe)).describe("momentum")
+
+    def test_refine_sends_planned_actions_as_data(self) -> None:
+        post = self._reply('{"steps": [{"index": 1, "text": "p equals m times v", "cue": "  smile  ", "lines": ["p = m x v"]}]}')
+        steps, _ = SceneDirector("sk-test", session=MagicMock(post=post)).refine(
+            "Momentum.", 10, "Step 1: p = m x v — Point to the formula."
+        )
+        sent = post.call_args.kwargs["json"]["messages"][0]["content"]
+        self.assertIn("<actions>", sent)
+        self.assertIn("Point to the formula", sent)
+        self.assertEqual(steps[0]["cue"], "smile")
+        self.assertIn("anatomically normal", steps[0]["motion"])
+        self.assertIn("smile", steps[0]["motion"])
 
     def test_parse_json_object(self) -> None:
         self.assertEqual(parse_json_object('noise {"a": 1} tail'), {"a": 1})
@@ -217,18 +294,11 @@ class WebTests(unittest.TestCase):
         return Settings(
             api_key="", avatar_id=SAMPLE_AVATAR_ID, avatar_name="Dante", voice_id=SAMPLE_VOICE_ID,
             engine="avatar_iv", max_seconds=10, background="#f7f4ee", aspect_ratio="16:9",
-            resolution="1080p", poll_seconds=1, timeout_seconds=5, bert_model="fake",
-            action_threshold=0.35, object_threshold=0.35, bert_device="cpu", port=5000,
+            resolution="1080p", poll_seconds=1, timeout_seconds=5, port=5000,
             output_dir=directory, **extra,
         )
 
     def test_scene_travels_from_refine_to_the_assembler(self) -> None:
-        class Identifier:
-            def analyze(self, prompt):
-                steps, _ = lesson_steps(prompt, 10)
-                return {"original_prompt": prompt, "model": "fake", "tokens": [], "actions": [], "objects": [{"label": "wrench", "score": 1}],
-                        "steps": steps, "overlay_text": [], "script_text": "x", "direction_notes": [], "limitations": []}
-
         class Client:
             def create_plate(self, **kwargs):
                 return {"id": "plate", "status": "waiting"}
@@ -248,7 +318,7 @@ class WebTests(unittest.TestCase):
             return {"placed": [], "quality": [{"index": 1, "flagged": False, "warnings": []}]}
 
         with tempfile.TemporaryDirectory() as directory:
-            app = create_app(self._settings(Path(directory)), identifier=Identifier(), client=Client(), assembler=assembler)
+            app = create_app(self._settings(Path(directory)), client=Client(), assembler=assembler)
             http = app.test_client()
             refined = http.post("/api/refine", json={"prompt": SAMPLE_PROMPT}).get_json()
             self.assertEqual(refined["scene"]["source"], "offline")

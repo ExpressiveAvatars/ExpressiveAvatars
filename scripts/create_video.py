@@ -119,8 +119,7 @@ def main() -> int:
             try:
                 plan = validate_plan(plan, steps, source=(plan or {}).get("source", "offline"))
             except (ValueError, AttributeError):
-                labels = [o.get("label", "") for o in review.get("objects") or [] if isinstance(o, dict)]
-                plan = SceneDirector(settings.anthropic_api_key, settings.anthropic_model).plan(steps, labels, original)
+                plan = SceneDirector(settings.anthropic_api_key, settings.anthropic_model).plan(steps, original)
             report = integrate_lesson(paths, steps, destination, scene=plan)
             for item in report["quality"]:
                 for warning in item["warnings"]:
