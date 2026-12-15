@@ -16,7 +16,7 @@ HeyGen bills each render by the second. There is no watermarked test mode. Use *
 
 - Python 3.10 or newer
 - ffmpeg and ffprobe on `PATH` (scene demo, quality eval, and the compositor)
-- A HeyGen API key with pay-as-you-go credits. App plans do not pay for API renders. The local demo and the free draft preview do not need one.
+- A HeyGen API key with pay-as-you-go credits. App plans do not pay for API renders. The public demo and the free draft preview do not need one.
 
 ## Live demo
 
@@ -32,16 +32,28 @@ A mobile-friendly public demo (prompt → sample lesson video, no API keys) is d
   <sub>Scan to open the demo on a phone.</sub>
 </p>
 
-To run the same demo locally:
+On Railway: connect the repo. Nixpacks creates a venv, installs `requirements-demo.txt`, and starts gunicorn via `Procfile` / `railway.toml`. Health check: `/health`.
+
+### Run the full product locally
+
+The lesson studio is the full product. It plans the lesson, then renders it.
 
 ```bash
-pip install -r requirements-demo.txt
-PORT=5050 python scripts/serve_demo.py
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
 ```
 
-Open [http://127.0.0.1:5050](http://127.0.0.1:5050). The process prints `http://0.0.0.0:5050`; use `127.0.0.1` in the browser. It listens on all interfaces, so the default port 5000 fails on macOS while AirPlay Receiver is using that port. Set `PORT` to any free port. The lesson studio below binds only to `127.0.0.1` and can still use 5000.
+Open `.env` and set `HEYGEN_API_KEY` and `ANTHROPIC_API_KEY`. Leave `HEYGEN_AVATAR_ID` and `HEYGEN_VOICE_ID` as the `your-` placeholders. Those are ignored, and the sample Dante look and voice are used.
 
-On Railway: connect the repo. Nixpacks creates a venv, installs `requirements-demo.txt`, and starts gunicorn via `Procfile` / `railway.toml`. Health check: `/health`.
+```bash
+python scripts/serve.py
+```
+
+Open [http://127.0.0.1:5000](http://127.0.0.1:5000). This process binds only to `127.0.0.1`, so port 5000 still works on macOS while AirPlay Receiver is using that port on other interfaces.
+
+Describe, Plan the board, Review, and Create are covered in [Run locally](#run-locally).
 
 ## Screenshots
 
