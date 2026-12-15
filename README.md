@@ -10,7 +10,7 @@ HeyGen bills each render by the second. There is no watermarked test mode. Use *
 
 ## Product Roadmap
 
-[Product roadmap](https://drive.google.com/file/d/1FT-962Nd-kBtpw70XgGdXyIVEr-TyTTs/view)
+[Product roadmap document](https://drive.google.com/file/d/1FT-962Nd-kBtpw70XgGdXyIVEr-TyTTs/view)
 
 ## Requirements
 
