@@ -8,6 +8,10 @@ The current product is a local review tool. It uses Dante, a public HeyGen photo
 
 HeyGen bills each render by the second. There is no watermarked test mode. Use **Free draft preview** on the review step for a pose-driven synthetic stand-in that spends no credits.
 
+## Product Roadmap
+
+[Product roadmap](https://drive.google.com/file/d/1FT-962Nd-kBtpw70XgGdXyIVEr-TyTTs/view)
+
 ## Requirements
 
 - Python 3.10 or newer
